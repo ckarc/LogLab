@@ -161,13 +161,18 @@ pub struct OurSlice {
     /// Whether the transmitter took its audio from DAX before (`1`), as
     /// SmartSDR's DAX button in its P/CW panel shows.
     pub tx_dax_before: String,
+    /// How many slices SmartSDR here had open (this one among them).
+    pub of: usize,
 }
 
-/// The one slice `owner` has open among `slices`.
+/// The slice `owner` has open among `slices`: its only one, or with two
+/// (brian, 2026-11-28: SmartSDR reopened with slices A and B), the one
+/// it transmits on (`tx=1`), else the active one (`active=1`), else the
+/// first. Another computer's slices are never counted.
 ///
 /// # Errors
 ///
-/// It has none, or more than one, so which to hear can't be told.
+/// It has none.
 pub fn our_slice(
     slices: &BTreeMap<u8, BTreeMap<String, String>>,
     owner: u32,
@@ -178,22 +183,25 @@ pub fn our_slice(
             values.get("client_handle").and_then(|text| handle(text)) == Some(owner)
         })
         .collect();
-    match ours.as_slice() {
-        [(number, values)] => Ok(OurSlice {
-            number: **number,
-            letter: values
-                .get("index_letter")
-                .cloned()
-                .unwrap_or_else(|| "?".to_owned()),
-            dax_before: values.get("dax").cloned().unwrap_or_else(|| "0".to_owned()),
-            tx_dax_before: "1".to_owned(),
-        }),
-        [] => Err("SmartSDR on this computer has no slice open".to_owned()),
-        more => Err(format!(
-            "SmartSDR on this computer has {} slices open: close all but one",
-            more.len()
-        )),
-    }
+    let says = |values: &BTreeMap<String, String>, key: &str| {
+        values.get(key).map(String::as_str) == Some("1")
+    };
+    let (number, values) = ours
+        .iter()
+        .find(|(_, values)| says(values, "tx"))
+        .or_else(|| ours.iter().find(|(_, values)| says(values, "active")))
+        .or_else(|| ours.first())
+        .ok_or_else(|| "SmartSDR on this computer has no slice open".to_owned())?;
+    Ok(OurSlice {
+        number: **number,
+        letter: values
+            .get("index_letter")
+            .cloned()
+            .unwrap_or_else(|| "?".to_owned()),
+        dax_before: values.get("dax").cloned().unwrap_or_else(|| "0".to_owned()),
+        tx_dax_before: "1".to_owned(),
+        of: ours.len(),
+    })
 }
 
 /// The commands that start the slice's audio coming, after binding and
@@ -307,15 +315,46 @@ impl Control {
                     format!("the FlexRadio refused {command:?}: {}", flex::refusal(code))
                 });
             }
-            if let Line::Status(status) = flex::classify(&line) {
-                if let Some(meters) = status.strip_prefix("meter ") {
-                    self.meters.take(meters);
-                } else {
-                    self.look.take(status);
-                }
-            }
+            self.take(&line);
         }
         Err(format!("the FlexRadio didn't answer {command:?}"))
+    }
+
+    /// Takes in `line` if it is a status line.
+    fn take(&mut self, line: &str) {
+        if let Line::Status(status) = flex::classify(line) {
+            if let Some(meters) = status.strip_prefix("meter ") {
+                self.meters.take(meters);
+            } else {
+                self.look.take(status);
+            }
+        }
+    }
+
+    /// What `found` finds in what the radio has said, taking in its status
+    /// lines until it finds it or `wait` says to stop: then why not.
+    fn watch<T>(
+        &mut self,
+        wait: &Wait,
+        found: impl Fn(&Look) -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut said = false;
+        loop {
+            let why = match found(&self.look) {
+                Ok(it) => return Ok(it),
+                Err(why) => why,
+            };
+            if Instant::now() >= wait.until || !(wait.wanted)() {
+                return Err(why);
+            }
+            if !said {
+                (wait.say)(&why);
+                said = true;
+            }
+            if let Some(line) = self.line()? {
+                self.take(&line);
+            }
+        }
     }
 
     /// The next line from the radio, if one came in time. A line cut off
@@ -509,29 +548,67 @@ pub struct FlexRx {
     talking: Option<JoinHandle<Vec<String>>>,
 }
 
+/// How long [`FlexRx::start_waiting`] may wait for SmartSDR, and whom it
+/// tells what it waits for.
+pub struct Wait<'a> {
+    /// When it gives up.
+    pub until: Instant,
+    /// Whether it is still wanted; false stops the wait at once.
+    pub wanted: &'a dyn Fn() -> bool,
+    /// Told once what it waits for.
+    pub say: &'a dyn Fn(&str),
+}
+
+impl Wait<'_> {
+    /// No waiting at all.
+    #[must_use]
+    pub fn none() -> Wait<'static> {
+        Wait {
+            until: Instant::now(),
+            wanted: &|| false,
+            say: &|_| {},
+        }
+    }
+}
+
 impl FlexRx {
     /// Connects to `radio`, binds to SmartSDR's client `owner`, and starts
-    /// the audio of the one slice it owns.
+    /// the audio of its slice (see [`our_slice`]), without waiting.
     ///
     /// # Errors
     ///
     /// The radio can't be reached, SmartSDR isn't among its clients, it has
-    /// no slice or several, or the radio refuses a command.
+    /// no slice, or the radio refuses a command.
     pub fn start(radio: SocketAddr, owner: u32) -> Result<Self, String> {
+        Self::start_waiting(radio, owner, &Wait::none())
+    }
+
+    /// As [`FlexRx::start`], but while SmartSDR isn't among the radio's
+    /// clients yet or has no slice, it watches the one connection for the
+    /// radio's news until `wait` says to stop, rather than the caller
+    /// connecting again and again (each new connection makes SmartSDR pop
+    /// up "Client connected from IP ...", brian 2026-11-28).
+    ///
+    /// # Errors
+    ///
+    /// As [`FlexRx::start`], once `wait` stops.
+    pub fn start_waiting(radio: SocketAddr, owner: u32, wait: &Wait) -> Result<Self, String> {
         let mut control = Control::open(radio)?;
         control.ask("sub client all")?;
-        let client_id = control
-            .look
-            .clients
-            .iter()
-            .find(|client| client.handle == owner)
-            .map(|client| client.client_id.clone())
-            .ok_or("SmartSDR on this computer isn't among the radio's clients")?;
+        let client_id = control.watch(wait, |look| {
+            look.clients
+                .iter()
+                .find(|client| client.handle == owner)
+                .map(|client| client.client_id.clone())
+                .ok_or_else(|| {
+                    "SmartSDR on this computer isn't among the radio's clients".to_owned()
+                })
+        })?;
         control.ask(&format!("client bind client_id={client_id}"))?;
         control.look.bound = Some(owner);
         control.ask("sub slice all")?;
         control.ask("sub tx all")?;
-        let mut slice = our_slice(&control.look.slices, owner)?;
+        let mut slice = control.watch(wait, |look| our_slice(&look.slices, owner))?;
         "0".clone_into(&mut slice.tx_dax_before);
         if control
             .look
@@ -811,8 +888,8 @@ pub fn pick(
 #[cfg(test)]
 mod tests {
     use super::{
-        FlexRx, OurSlice, PACKET_SAMPLES, Streams, answer_to, our_slice, pick, put_back_commands,
-        samples, set_up_commands, stream_id,
+        Control, FlexRx, OurSlice, PACKET_SAMPLES, Streams, Wait, answer_to, our_slice, pick,
+        put_back_commands, samples, set_up_commands, stream_id,
     };
     use crate::flex_find::{Discovered, Seen};
     use std::collections::BTreeMap;
@@ -885,6 +962,64 @@ mod tests {
             heard
         });
         Some((address, radio))
+    }
+
+    /// While SmartSDR has no slice yet, the Agent watches its one
+    /// connection for the slice to open, rather than connecting again
+    /// (each connection pops up "Client connected" in SmartSDR).
+    #[test]
+    fn waits_for_a_slice_on_one_connection() -> Result<(), String> {
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let address = listener.local_addr().map_err(|e| e.to_string())?;
+        let radio = std::thread::spawn(move || {
+            let mut connections = 0;
+            listener.set_nonblocking(true).ok();
+            let began = Instant::now();
+            let mut held = Vec::new();
+            while began.elapsed() < Duration::from_millis(1500) {
+                if let Ok((mut stream, _)) = listener.accept() {
+                    connections += 1;
+                    let _ = writeln!(stream, "V1.4.0.0");
+                    std::thread::sleep(Duration::from_millis(400));
+                    let _ = writeln!(
+                        stream,
+                        "S0|slice 1 in_use=1 client_handle=0x38F7B742 index_letter=B tx=1"
+                    );
+                    held.push(stream);
+                }
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            connections
+        });
+        let mut control = Control::open(address)?;
+        let told = std::cell::RefCell::new(Vec::new());
+        let say = |why: &str| told.borrow_mut().push(why.to_owned());
+        let wait = Wait {
+            until: Instant::now() + Duration::from_secs(5),
+            wanted: &|| true,
+            say: &say,
+        };
+        let slice = control.watch(&wait, |look| our_slice(&look.slices, 0x38F7_B742))?;
+        assert_eq!(slice.letter, "B");
+        assert_eq!(
+            *told.borrow(),
+            ["SmartSDR on this computer has no slice open"]
+        );
+        // Not wanted any more: it stops at once and says why.
+        let gone = control.watch(
+            &Wait {
+                until: Instant::now() + Duration::from_secs(5),
+                wanted: &|| false,
+                say: &|_| {},
+            },
+            |look| our_slice(&look.slices, 1),
+        );
+        assert_eq!(
+            gone.err().as_deref(),
+            Some("SmartSDR on this computer has no slice open")
+        );
+        assert_eq!(radio.join().map_err(|_| "the pretend radio failed")?, 1);
+        Ok(())
     }
 
     #[test]
@@ -1112,14 +1247,44 @@ mod tests {
                 letter: "A".to_owned(),
                 dax_before: "0".to_owned(),
                 tx_dax_before: "1".to_owned(),
+                of: 1,
             })
         );
         assert!(our_slice(&all, 0x2222_2222).is_err());
-        let two = slices(&[
-            (0, "client_handle=0x38F7B742 index_letter=A"),
-            (1, "client_handle=0x38F7B742 index_letter=B"),
-        ]);
-        assert!(our_slice(&two, 0x38F7_B742).is_err_and(|why| why.contains("2 slices")));
+        // Two here: the transmit slice, else the active one, else the first.
+        let letter = |text: &[(u8, &str)]| {
+            our_slice(&slices(text), 0x38F7_B742).map(|slice| (slice.letter, slice.of))
+        };
+        assert_eq!(
+            letter(&[
+                (0, "client_handle=0x38F7B742 index_letter=A tx=0 active=1"),
+                (1, "client_handle=0x38F7B742 index_letter=B tx=1 active=0"),
+            ]),
+            Ok(("B".to_owned(), 2))
+        );
+        assert_eq!(
+            letter(&[
+                (0, "client_handle=0x38F7B742 index_letter=A tx=0 active=0"),
+                (1, "client_handle=0x38F7B742 index_letter=B tx=0 active=1"),
+            ]),
+            Ok(("B".to_owned(), 2))
+        );
+        assert_eq!(
+            letter(&[
+                (0, "client_handle=0x38F7B742 index_letter=A"),
+                (1, "client_handle=0x38F7B742 index_letter=B"),
+            ]),
+            Ok(("A".to_owned(), 2))
+        );
+        // Another computer's transmit slice is never taken.
+        assert_eq!(
+            letter(&[
+                (0, "client_handle=0x38F7B742 index_letter=A tx=0"),
+                (1, "client_handle=0x11111111 index_letter=A tx=1"),
+            ]),
+            Ok(("A".to_owned(), 1))
+        );
+        assert!(letter(&[(1, "client_handle=0x11111111 index_letter=A")]).is_err());
     }
 
     #[test]
@@ -1129,6 +1294,7 @@ mod tests {
             letter: "A".to_owned(),
             dax_before: "0".to_owned(),
             tx_dax_before: "0".to_owned(),
+            of: 1,
         };
         assert_eq!(
             set_up_commands(&moved, 50_000),

@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
 
 use crate::flex::FlexRadio;
 use crate::flex_find::{LISTEN, discover, here_toward};
-use crate::flex_rx::{FlexRx, pick};
+use crate::flex_rx::{FlexRx, Wait, pick};
 use crate::programs::Sound;
 use crate::rigctld_server::{Server, Shared, Source};
 use crate::sound_card::{Feed, NAME as CARD, RX, TX, card_side};
@@ -286,9 +286,21 @@ fn start_waiting(
     crate::print_event("FlexRadio: looking for the one SmartSDR uses on this computer...");
     let began = Instant::now();
     let mut started_smartsdr = false;
-    let mut said = String::new();
+    let said = std::cell::RefCell::new(String::new());
+    let say = |why: &str| {
+        if *said.borrow() != why {
+            crate::print_event(&format!("FlexRadio: waiting: {why}"));
+            why.clone_into(&mut said.borrow_mut());
+        }
+    };
     loop {
-        let why = match start(plugged, listen, limit) {
+        let wanted = || flex.load(Ordering::SeqCst) && running.load(Ordering::SeqCst);
+        let wait = Wait {
+            until: began + SMARTSDR_WAIT,
+            wanted: &wanted,
+            say: &say,
+        };
+        let why = match start(plugged, listen, limit, &wait) {
             Ok(rig) => return Some(rig),
             Err(why) => why,
         };
@@ -307,9 +319,8 @@ fn start_waiting(
                     return None;
                 }
             }
-        } else if said != why {
-            crate::print_event(&format!("FlexRadio: waiting: {why}"));
-            said.clone_from(&why);
+        } else {
+            say(&why);
         }
         let gave_up = began.elapsed() >= SMARTSDR_WAIT;
         if gave_up || !flex.load(Ordering::SeqCst) || !running.load(Ordering::SeqCst) {
@@ -324,9 +335,14 @@ fn start_waiting(
 
 /// Finds this computer's FlexRadio, starts its audio into the card and
 /// serves its rig control on `listen`, or says why it couldn't.
-fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Result<Rig, String> {
+fn start(
+    plugged: &Plugged,
+    listen: SocketAddr,
+    limit: Duration,
+    wait: &Wait,
+) -> Result<Rig, String> {
     let (radio, owner, model) = discover(LISTEN).and_then(|heard| pick(&heard, here_toward))?;
-    let rx = FlexRx::start(radio, owner)?;
+    let rx = FlexRx::start_waiting(radio, owner, wait)?;
     let (notes, heard) = mpsc::channel();
     let control = FlexRadio::open(&radio.to_string())
         .map_err(|error| error.0)
@@ -359,6 +375,13 @@ fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Result<Rig, 
         rx.slice.letter,
         radio.ip()
     );
+    if rx.slice.of > 1 {
+        crate::print_event(&format!(
+            "FlexRadio: SmartSDR here has {} slices open; the Agent uses slice {} (the \
+             transmit slice, else the active one).",
+            rx.slice.of, rx.slice.letter
+        ));
+    }
     println!(
         "FlexRadio: on. Programs record {CARD}'s {RX}, play to its {TX}, and tune and key \
          slice {} at {} (WSJT-X: Rig Hamlib NET rigctl, PTT Method CAT): one at a time, for at \
