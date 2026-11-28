@@ -354,6 +354,9 @@ pub struct Look {
     pub bands: BTreeMap<u16, BTreeMap<String, String>>,
     /// The transmit interlock's latest state (`interlock state=...`).
     pub interlock: Option<String>,
+    /// What keyed the radio, as the interlock last said (`source=...`,
+    /// such as `SW` or `HWCW`).
+    pub interlock_source: Option<String>,
 }
 
 impl Look {
@@ -381,11 +384,17 @@ impl Look {
                 ClientNews::Gone(gone) => self.clients.retain(|c| c.handle != gone),
             }
         } else if let Some(rest) = status.strip_prefix("interlock ") {
-            if let Some(state) = values(rest).remove("state")
-                && state.len() <= 24
-                && state.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+            let mut said = values(rest);
+            let word = |w: &str| {
+                w.len() <= 24
+                    && w.bytes()
+                        .all(|b| b.is_ascii_uppercase() || b == b'_' || b.is_ascii_digit())
+            };
+            if let Some(state) = said.remove("state")
+                && word(&state)
             {
                 self.interlock = Some(state);
+                self.interlock_source = said.remove("source").filter(|source| word(source));
             }
         } else if let Some(rest) = status.strip_prefix("slice ") {
             let (number, rest) = rest.split_once(' ').unwrap_or((rest, ""));
