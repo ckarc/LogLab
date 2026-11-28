@@ -897,6 +897,7 @@ fn start_typing(running: Arc<AtomicBool>) -> Typing {
     // The FlexRadio is off at every start: a note left by an Agent that
     // stopped must not hold the panel's programs back.
     crate::launch::say(&records_folder(), crate::launch::Flex::Off);
+    let _ = crate::launch::take_request(&records_folder());
     let typing = Typing {
         to_console: Arc::new(Mutex::new(None)),
         flex: Arc::new(AtomicBool::new(false)),
@@ -982,13 +983,15 @@ fn flex_typed(flex: &AtomicBool, on: bool) {
     let was = flex.swap(on, Ordering::SeqCst);
     // Panel buttons (launch) wait while it's wanted and not ready yet.
     if on && !was {
-        crate::launch::say(&records_folder(), crate::launch::Flex::Wanted);
+        crate::launch::say(&records_folder(), crate::launch::Flex::Armed);
     } else if !on {
         crate::launch::say(&records_folder(), crate::launch::Flex::Off);
     }
     match (was, on) {
         (false, true) => crate::print_event(
-            "FlexRadio: asked to use it, so the Agent lets go of any radio on a port first.",
+            "FlexRadio: ready to use: opening a radio program (WSJT-X, VARA, JS8Call, fldigi, \
+             MMSSTV, Winlink Express) starts SmartSDR and the FlexRadio for it. The Agent lets \
+             go of any radio on a port first.",
         ),
         (true, false) => {
             crate::print_event("FlexRadio: asked to stop using it.");
@@ -2525,6 +2528,11 @@ impl ProgramsOpen {
     /// last looked: they want louder receive audio than WSJT-X.
     pub(crate) fn vara_open(&self) -> bool {
         self.open.contains("VARA") || self.open.contains("Winlink Express")
+    }
+
+    /// Whether any of the programs was open when last looked.
+    pub(crate) fn any_open(&self) -> bool {
+        !self.open.is_empty()
     }
 
     /// The name of a program that was open when last looked and is closed

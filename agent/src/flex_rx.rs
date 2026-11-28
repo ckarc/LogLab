@@ -325,14 +325,15 @@ impl Control {
     /// never takes over a radio that is transmitting, since turning its
     /// transmit audio over to programs would put what they play on the
     /// air (brian, 2026-11-28 15:37Z). Then whether SmartSDR has VOX on.
-    fn not_on_air(&mut self, wait: &Wait) -> Result<bool, String> {
+    fn not_on_air(&mut self, wait: &Wait, owner: u32, number: u8) -> Result<bool, String> {
         self.watch(wait, |look| {
             if look.on_air() {
-                Err(ON_AIR.to_owned())
+                Err(on_air_why(look.interlock_source.as_deref()))
             } else {
                 Ok(())
             }
         })?;
+        still_there(&self.look, owner, number)?;
         Ok(self
             .look
             .transmit
@@ -599,6 +600,42 @@ pub const ON_AIR: &str = "the FlexRadio is transmitting and no program here keye
                           (MOX, TUNE or VOX in SmartSDR?), so the Agent won't use it until it \
                           stops";
 
+/// Whether SmartSDR's client `owner` and its slice `number` are still
+/// there after waiting: SmartSDR closing also ends a transmission, and
+/// then there is nothing left to use (FL-1, 2026-11-28 17:26:07Z: the
+/// Agent went on against a slice that had just closed).
+///
+/// # Errors
+///
+/// SmartSDR left, or its slice closed, meanwhile.
+pub fn still_there(look: &Look, owner: u32, number: u8) -> Result<(), String> {
+    if !look.clients.iter().any(|client| client.handle == owner) {
+        return Err("SmartSDR on this computer left the radio".to_owned());
+    }
+    match our_slice(&look.slices, owner) {
+        Ok(slice) if slice.number == number => Ok(()),
+        Ok(_) | Err(_) => Err("SmartSDR's slice closed or changed meanwhile".to_owned()),
+    }
+}
+
+/// Why the Agent won't use a radio that is transmitting, keyed from
+/// `source` as the interlock says (brian, 2026-11-28 17:25Z: FL-1's
+/// radio was held keyed by `source=HWCW`, its CW key input).
+#[must_use]
+pub fn on_air_why(source: Option<&str>) -> String {
+    match source {
+        Some("HWCW") => format!(
+            "{ON_AIR}. The radio says its hardware CW key input is keyed: check what is \
+             plugged into the FlexRadio's KEY jack (a shorted key or cable holds it on the air)"
+        ),
+        Some("SW") => format!("{ON_AIR}. The radio says software keyed it (MOX or TUNE?)"),
+        Some(source) if !source.is_empty() => {
+            format!("{ON_AIR}. The radio says it was keyed from {source}")
+        }
+        _ => ON_AIR.to_owned(),
+    }
+}
+
 impl FlexRx {
     /// Connects to `radio`, binds to SmartSDR's client `owner`, and starts
     /// the audio of its slice (see [`our_slice`]), without waiting.
@@ -639,7 +676,7 @@ impl FlexRx {
         // The interlock comes with the radio's status on some versions.
         control.ask("sub radio all")?;
         let mut slice = control.watch(wait, |look| our_slice(&look.slices, owner))?;
-        let vox = control.not_on_air(wait)?;
+        let vox = control.not_on_air(wait, owner, slice.number)?;
         "0".clone_into(&mut slice.tx_dax_before);
         if control
             .look
@@ -869,6 +906,14 @@ fn keep_alive(
                 {
                     return vec!["Flex audio stopped: SmartSDR disconnected".to_owned()];
                 }
+                if let Line::Status(status) = flex::classify(&line)
+                    && slice_closed(status, slice.number)
+                {
+                    return vec![format!(
+                        "Flex audio stopped: SmartSDR closed slice {}",
+                        slice.letter
+                    )];
+                }
             }
             Ok(None) => {}
         }
@@ -886,6 +931,16 @@ fn keep_alive(
             Err(why) => format!("Flex: {command} failed: {why}"),
         })
         .collect()
+}
+
+/// Whether `status` says slice `number` closed (`slice N ... in_use=0`).
+fn slice_closed(status: &str, number: u8) -> bool {
+    status
+        .strip_prefix("slice ")
+        .and_then(|rest| rest.split_once(' '))
+        .is_some_and(|(n, rest)| {
+            n.parse() == Ok(number) && rest.split(' ').any(|word| word == "in_use=0")
+        })
 }
 
 /// The radio to hear, from what discovery heard: the one SmartSDR on this
@@ -920,8 +975,9 @@ pub fn pick(
 #[cfg(test)]
 mod tests {
     use super::{
-        Control, FlexRx, ON_AIR, OurSlice, PACKET_SAMPLES, Streams, Wait, answer_to, our_slice,
-        pick, put_back_commands, samples, set_up_commands, stream_id,
+        Control, FlexRx, ON_AIR, OurSlice, PACKET_SAMPLES, Streams, Wait, answer_to, on_air_why,
+        our_slice, pick, put_back_commands, samples, set_up_commands, slice_closed, still_there,
+        stream_id,
     };
     use crate::flex_find::{Discovered, Seen};
     use std::collections::BTreeMap;
@@ -1066,6 +1122,11 @@ mod tests {
                 return;
             };
             let _ = writeln!(stream, "V1.4.0.0");
+            let _ = writeln!(
+                stream,
+                "S0|client 0x38F7B742 connected local_ptt=1 client_id=114C1CFC-0000 program=SmartSDR-Win station=FL-1"
+            );
+            let _ = writeln!(stream, "S0|slice 1 in_use=1 client_handle=0x38F7B742 tx=1");
             let _ = writeln!(stream, "S0|transmit vox_enable=1 dax=1");
             let _ = writeln!(stream, "S0|interlock state=TRANSMITTING source=SW");
             std::thread::sleep(Duration::from_millis(400));
@@ -1084,15 +1145,20 @@ mod tests {
                 control.take(&line);
             }
         }
-        assert_eq!(control.not_on_air(&Wait::none()), Err(ON_AIR.to_owned()));
+        assert_eq!(
+            control.not_on_air(&Wait::none(), 0x38F7_B742, 1),
+            Err(on_air_why(Some("SW")))
+        );
         // Waiting: it goes on once the radio is back in receive.
         let wait = Wait {
             until: Instant::now() + Duration::from_secs(5),
             wanted: &|| true,
             say: &say,
         };
-        assert_eq!(control.not_on_air(&wait), Ok(true));
-        assert_eq!(*told.borrow(), [ON_AIR]);
+        assert_eq!(control.not_on_air(&wait, 0x38F7_B742, 1), Ok(true));
+        assert_eq!(*told.borrow(), [on_air_why(Some("SW"))]);
+        assert!(on_air_why(Some("HWCW")).contains("KEY jack"));
+        assert_eq!(on_air_why(None), ON_AIR);
         radio.join().map_err(|_| "the pretend radio failed")?;
         Ok(())
     }
@@ -1308,6 +1374,22 @@ mod tests {
                 (*number, values)
             })
             .collect()
+    }
+
+    #[test]
+    fn goes_on_only_if_smartsdr_and_its_slice_are_still_there() {
+        let mut look = crate::flex_find::Look::default();
+        look.take("client 0x38F7B742 connected local_ptt=1 client_id=114C1CFC-0000 program=SmartSDR-Win station=FL-1");
+        look.take("slice 0 in_use=1 client_handle=0x38F7B742 index_letter=A tx=1");
+        assert_eq!(still_there(&look, 0x38F7_B742, 0), Ok(()));
+        look.take("slice 0 in_use=0");
+        assert!(still_there(&look, 0x38F7_B742, 0).is_err());
+        look.take("slice 0 in_use=1 client_handle=0x38F7B742 index_letter=A tx=1");
+        look.take("client 0x38F7B742 disconnected");
+        assert!(still_there(&look, 0x38F7_B742, 0).is_err());
+        assert!(slice_closed("slice 0 in_use=0", 0));
+        assert!(!slice_closed("slice 1 in_use=0", 0));
+        assert!(!slice_closed("slice 0 in_use=1 RF_frequency=7.074", 0));
     }
 
     #[test]

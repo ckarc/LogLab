@@ -13,9 +13,13 @@
 //! program starts at once, as the panel always did.
 //!
 //! The Agent says where the FlexRadio stands in a small file beside its
-//! records ([`path`]): absent when it isn't wanted, `wanted` while it is
-//! ticked but not ready (SmartSDR starting, the slice being found),
-//! `ready` once rig control listens and the programs are set up.
+//! records ([`path`]): absent when it isn't wanted, `armed` while it is
+//! ticked and no radio program is open (brian, 2026-11-28 17:28Z: "just
+//! because i checked use flex... does not mean i want it to start. i want
+//! it to start flex when i start one of the radio apps"), `wanted` while
+//! it is starting (SmartSDR starting, the slice being found), `ready` once
+//! rig control listens and the programs are set up. `launch` asks an
+//! armed Agent to start by leaving a request file ([`request`]).
 
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -31,7 +35,9 @@ const LOOK_EVERY: Duration = Duration::from_millis(500);
 pub enum Flex {
     /// Not wanted: Use FlexRadio unticked, or no Agent running.
     Off,
-    /// Ticked, but not ready yet.
+    /// Ticked, waiting for a radio program to start.
+    Armed,
+    /// Starting for a radio program, not ready yet.
     Wanted,
     /// Rig control listens and the programs are set up for it.
     Ready,
@@ -42,6 +48,7 @@ impl Flex {
     fn text(self) -> Option<&'static str> {
         match self {
             Self::Off => None,
+            Self::Armed => Some("armed"),
             Self::Wanted => Some("wanted"),
             Self::Ready => Some("ready"),
         }
@@ -52,6 +59,7 @@ impl Flex {
     #[must_use]
     pub fn from_text(text: &str) -> Self {
         match text.trim() {
+            "armed" => Self::Armed,
             "wanted" => Self::Wanted,
             "ready" => Self::Ready,
             _ => Self::Off,
@@ -63,6 +71,33 @@ impl Flex {
 #[must_use]
 pub fn path(records: &Path) -> PathBuf {
     records.join("flex-state.txt")
+}
+
+/// The request file `launch` leaves for an armed Agent.
+#[must_use]
+pub fn request_path(records: &Path) -> PathBuf {
+    records.join("flex-start.txt")
+}
+
+/// Asks an armed Agent to start the FlexRadio for a program. Failing to
+/// is only logged: the program then starts after [`MOST_WAIT`].
+pub fn request(records: &Path) {
+    let file = request_path(records);
+    if let Err(error) =
+        std::fs::create_dir_all(records).and_then(|()| std::fs::write(&file, "start"))
+    {
+        println!(
+            "FlexRadio: couldn't ask the Agent to start it in {} ({error}).",
+            file.display()
+        );
+    }
+}
+
+/// Whether a program asked for the FlexRadio since last taken, taking
+/// the request.
+#[must_use]
+pub fn take_request(records: &Path) -> bool {
+    std::fs::remove_file(request_path(records)).is_ok()
 }
 
 /// Says `flex` in the file under `records`. Failing to is only logged:
@@ -94,7 +129,7 @@ pub fn read(records: &Path) -> Flex {
 /// how long `launch` has waited.
 #[must_use]
 pub fn go(flex: Flex, waited: Duration) -> bool {
-    flex != Flex::Wanted || waited >= MOST_WAIT
+    !matches!(flex, Flex::Armed | Flex::Wanted) || waited >= MOST_WAIT
 }
 
 /// Waits (see [`go`]) and starts `program` with `arguments`, in its own
@@ -105,6 +140,9 @@ pub fn go(flex: Flex, waited: Duration) -> bool {
 /// The program couldn't be started.
 pub fn run(records: &Path, program: &str, arguments: &[String]) -> Result<(), String> {
     let began = Instant::now();
+    if matches!(read(records), Flex::Armed | Flex::Wanted) {
+        request(records);
+    }
     while !go(read(records), began.elapsed()) {
         std::thread::sleep(LOOK_EVERY);
     }
@@ -125,7 +163,7 @@ pub fn run(records: &Path, program: &str, arguments: &[String]) -> Result<(), St
 
 #[cfg(test)]
 mod tests {
-    use super::{Flex, MOST_WAIT, go, path, read, say};
+    use super::{Flex, MOST_WAIT, go, path, read, request, say, take_request};
     use std::time::Duration;
 
     #[test]
@@ -134,6 +172,8 @@ mod tests {
         assert!(go(Flex::Ready, Duration::ZERO));
         assert!(!go(Flex::Wanted, Duration::from_secs(30)));
         assert!(go(Flex::Wanted, MOST_WAIT));
+        assert!(!go(Flex::Armed, Duration::from_secs(30)));
+        assert!(go(Flex::Armed, MOST_WAIT));
     }
 
     #[test]
@@ -141,8 +181,15 @@ mod tests {
         let records = std::env::temp_dir().join(format!("lablog-launch-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&records);
         assert_eq!(read(&records), Flex::Off);
+        say(&records, Flex::Armed);
+        assert_eq!(read(&records), Flex::Armed);
         say(&records, Flex::Wanted);
         assert_eq!(read(&records), Flex::Wanted);
+        // A program's request is taken once.
+        assert!(!take_request(&records));
+        request(&records);
+        assert!(take_request(&records));
+        assert!(!take_request(&records));
         say(&records, Flex::Ready);
         assert_eq!(read(&records), Flex::Ready);
         say(&records, Flex::Off);
