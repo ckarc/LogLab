@@ -24,7 +24,7 @@
 //! slice's DAX settings are put back as they were (Principle X).
 
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, mpsc};
 use std::time::{Duration, Instant};
 
@@ -106,6 +106,7 @@ pub fn run(
     limit: Duration,
     running: &AtomicBool,
     flex: &AtomicBool,
+    vara_db: &AtomicU64,
 ) {
     let Some(rig) = start(plugged, listen, limit) else {
         flex.store(false, Ordering::SeqCst);
@@ -153,7 +154,11 @@ pub fn run(
         {
             crate::programs::set_up_for(sound, server.address(), crate::winlink::Tuning::Agent);
         }
-        aim_receive(&rx, open.vara_open());
+        aim_receive(
+            &rx,
+            open.vara_open(),
+            f64::from_bits(vara_db.load(Ordering::SeqCst)),
+        );
         if told.elapsed() >= STATUS_EVERY {
             told = Instant::now();
             println!("Flex audio: {}", status(&rx, &plugged.feed));
@@ -188,9 +193,9 @@ pub fn run(
 /// Aims the receive audio for the programs open: VARA's louder target
 /// while VARA (`VarAC`'s or Winlink Express's) is open, else WSJT-X's.
 /// Logged when it moves.
-fn aim_receive(rx: &FlexRx, vara: bool) {
+fn aim_receive(rx: &FlexRx, vara: bool, vara_db: f64) {
     let target = if vara {
-        crate::flex_levels::VARA_NOISE_DB
+        vara_db
     } else {
         crate::flex_levels::WSJTX_NOISE_DB
     };

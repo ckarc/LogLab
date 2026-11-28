@@ -403,6 +403,8 @@ pub enum Choice {
     ProfileSave(&'static str),
     /// Use this computer's FlexRadio, or stop using it.
     Flex(bool),
+    /// VARA's receive audio louder (`true`) or quieter, one step.
+    VaraReceive(bool),
     /// Answer question `number`.
     Answer {
         /// The question's number.
@@ -445,6 +447,9 @@ impl Choice {
             Self::Auto(on) => format!("auto {}", if *on { "on" } else { "off" }),
             Self::Enroll(on) => format!("enroll {}", if *on { "on" } else { "off" }),
             Self::Flex(on) => format!("flex {}", if *on { "on" } else { "off" }),
+            Self::VaraReceive(louder) => {
+                format!("vara {}", if *louder { "louder" } else { "quieter" })
+            }
             Self::Stock { save: false } => "stock".to_owned(),
             Self::Stock { save: true } => "stock save".to_owned(),
             Self::ProfileSave(program) => format!("profile save {program}"),
@@ -761,6 +766,8 @@ mod tests {
         assert_eq!(Choice::Enroll(false).typed(), "enroll off");
         assert_eq!(Choice::Flex(true).typed(), "flex on");
         assert_eq!(Choice::Flex(false).typed(), "flex off");
+        assert_eq!(Choice::VaraReceive(true).typed(), "vara louder");
+        assert_eq!(Choice::VaraReceive(false).typed(), "vara quieter");
         assert_eq!(Choice::Stock { save: false }.typed(), "stock");
         assert_eq!(Choice::Stock { save: true }.typed(), "stock save");
         assert_eq!(Choice::ProfileSave("VARA").typed(), "profile save VARA");

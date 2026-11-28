@@ -40,7 +40,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::net::SocketAddr;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc;
 use std::sync::{Arc, Condvar, Mutex, RwLock};
 use std::time::Duration;
@@ -370,6 +370,9 @@ enum Typed {
     /// Use this computer's FlexRadio (SmartSDR's slice) instead of a radio
     /// on a port, or stop using it. Never kept: the Agent starts without it.
     Flex(bool),
+    /// VARA's receive audio louder (`true`) or quieter, one step, while the
+    /// FlexRadio is in use.
+    VaraReceive(bool),
     /// Say what can be typed.
     Help,
     /// Nothing typed.
@@ -421,6 +424,11 @@ fn typed(line: &str) -> Result<Typed, String> {
             "on" => Ok(Typed::Flex(true)),
             "off" => Ok(Typed::Flex(false)),
             _ => Err("flex takes on or off, like flex on".to_owned()),
+        },
+        ("vara", rest) => match rest.to_ascii_lowercase().as_str() {
+            "louder" => Ok(Typed::VaraReceive(true)),
+            "quieter" => Ok(Typed::VaraReceive(false)),
+            _ => Err("vara takes louder or quieter, like vara louder".to_owned()),
         },
         ("stock", rest) => match rest.to_ascii_lowercase().as_str() {
             "" => Ok(Typed::Stock),
@@ -878,6 +886,9 @@ struct Typing {
     /// Whether the operator wants this computer's FlexRadio used (flex on).
     /// Off at every start, and never turned on by the Agent itself.
     flex: Arc<AtomicBool>,
+    /// Where the band noise is aimed while VARA is open, on WSJT-X's
+    /// scale, as `f64` bits (vara louder and quieter move it).
+    vara_db: Arc<AtomicU64>,
 }
 
 /// Starts reading what the operator types, until quit or the input
@@ -886,9 +897,11 @@ fn start_typing(running: Arc<AtomicBool>) -> Typing {
     let typing = Typing {
         to_console: Arc::new(Mutex::new(None)),
         flex: Arc::new(AtomicBool::new(false)),
+        vara_db: Arc::new(AtomicU64::new(VARA_START_DB.to_bits())),
     };
     let slot = Arc::clone(&typing.to_console);
     let flex = Arc::clone(&typing.flex);
+    let vara_db = Arc::clone(&typing.vara_db);
     std::thread::spawn(move || {
         for line in std::io::stdin().lines() {
             let Ok(line) = line else { break };
@@ -897,6 +910,10 @@ fn start_typing(running: Arc<AtomicBool>) -> Typing {
             }
             if let Ok(Typed::Flex(on)) = typed(&line) {
                 flex_typed(&flex, on);
+                continue;
+            }
+            if let Ok(Typed::VaraReceive(louder)) = typed(&line) {
+                vara_typed(&vara_db, louder);
                 continue;
             }
             let console = slot.lock().ok().and_then(|slot| slot.clone());
@@ -919,6 +936,36 @@ fn start_typing(running: Arc<AtomicBool>) -> Typing {
         running.store(false, Ordering::SeqCst);
     });
     typing
+}
+
+/// Uses this computer's FlexRadio until flex off, quit or the radio is
+/// lost (`flex_station::run`).
+#[cfg(windows)]
+fn use_flex(
+    card: &crate::flex_station::Plugged,
+    listen: SocketAddr,
+    limit: Duration,
+    running: &AtomicBool,
+    typing: &Typing,
+) {
+    crate::flex_station::run(card, listen, limit, running, &typing.flex, &typing.vara_db);
+}
+
+/// Where VARA's receive target starts, on WSJT-X's scale (see
+/// `flex_levels::VARA_NOISE_DB`, which only Windows builds have).
+const VARA_START_DB: f64 = 45.0;
+/// One step of vara louder or quieter, in dB.
+const VARA_STEP_DB: f64 = 3.0;
+
+/// vara louder or quieter typed: moves VARA's receive target one step,
+/// within 10 to 80 dB on WSJT-X's scale, and says where it is now.
+fn vara_typed(vara_db: &AtomicU64, louder: bool) {
+    let step = if louder { VARA_STEP_DB } else { -VARA_STEP_DB };
+    let now = (f64::from_bits(vara_db.load(Ordering::SeqCst)) + step).clamp(10.0, 80.0);
+    vara_db.store(now.to_bits(), Ordering::SeqCst);
+    crate::print_event(&format!(
+        "VARA receive: band noise aimed at {now:.0} dB on WSJT-X's scale while VARA is open."
+    ));
 }
 
 /// flex on or off typed: says what happens, and (on Windows) turns `flex`
@@ -1585,7 +1632,7 @@ fn console(
         let said = match typed {
             // Quit and flex are read, and acted on, where the operator's
             // typing is.
-            Ok(Typed::Nothing | Typed::Quit | Typed::Flex(_)) => continue,
+            Ok(Typed::Nothing | Typed::Quit | Typed::Flex(_) | Typed::VaraReceive(_)) => continue,
             Ok(Typed::Yes(_) | Typed::No) => "nothing is waiting for a yes.".to_owned(),
             Ok(Typed::Restore(name)) => {
                 match read().and_then(|now| {
@@ -2776,7 +2823,7 @@ pub fn run(
     loop {
         #[cfg(windows)]
         if typing.flex.load(Ordering::SeqCst) {
-            crate::flex_station::run(&card, listen, limit, &running, &typing.flex);
+            use_flex(&card, listen, limit, &running, &typing);
             if !running.load(Ordering::SeqCst) {
                 break;
             }
@@ -4300,6 +4347,9 @@ mod tests {
         assert_eq!(typed("flex on"), Ok(Typed::Flex(true)));
         assert_eq!(typed("FLEX off"), Ok(Typed::Flex(false)));
         assert!(typed("flex").is_err());
+        assert_eq!(typed("vara louder"), Ok(Typed::VaraReceive(true)));
+        assert_eq!(typed("VARA quieter"), Ok(Typed::VaraReceive(false)));
+        assert!(typed("vara").is_err());
         assert!(typed("flex maybe").is_err());
         assert_eq!(typed("help"), Ok(Typed::Help));
         assert_eq!(typed("?"), Ok(Typed::Help));
