@@ -375,6 +375,12 @@ fn start(
         rx.slice.letter,
         radio.ip()
     );
+    if rx.vox {
+        crate::print_event(
+            "FlexRadio: VOX is on in SmartSDR, so any sound played to LabLog Radio keys the \
+             radio. Turn VOX off in SmartSDR for digital programs.",
+        );
+    }
     if rx.slice.of > 1 {
         crate::print_event(&format!(
             "FlexRadio: SmartSDR here has {} slices open; the Agent uses slice {} (the \
