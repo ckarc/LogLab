@@ -194,9 +194,17 @@ fn aim_receive(rx: &FlexRx, vara: bool) {
     } else {
         crate::flex_levels::WSJTX_NOISE_DB
     };
+    let look_back = if vara {
+        crate::flex_levels::VARA_LOOK_BACK_S
+    } else {
+        crate::flex_levels::RX_LOOK_BACK_S
+    };
     let Ok(mut level) = rx.levels.rx.lock() else {
         return;
     };
+    if (level.look_back_s() - look_back).abs() > f64::EPSILON {
+        level.set_look_back_s(look_back);
+    }
     if (level.target_db() - target).abs() > f64::EPSILON {
         level.set_target_db(target);
         let why = if vara {
@@ -204,7 +212,9 @@ fn aim_receive(rx: &FlexRx, vara: bool) {
         } else {
             "VARA isn't open"
         };
-        println!("Flex levels: band noise now aimed at {target:.0} dB on WSJT-X's scale ({why}).");
+        println!(
+            "Flex levels: band noise now aimed at {target:.0} dB on WSJT-X's scale, from the quietest moment of the last {look_back:.0} s ({why})."
+        );
     }
 }
 

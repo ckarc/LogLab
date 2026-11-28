@@ -54,7 +54,8 @@ use native_windows_gui as nwg;
 use crate::flex::FlexRadio;
 use crate::flex_find::{LISTEN, discover, here_toward};
 use crate::flex_levels::{
-    RX_TARGET_LEAST_DB, RX_TARGET_MOST_DB, RX_TARGET_STEP_DB, VARA_NOISE_DB, WSJTX_NOISE_DB,
+    RX_LOOK_BACK_S, RX_TARGET_LEAST_DB, RX_TARGET_MOST_DB, RX_TARGET_STEP_DB, VARA_LOOK_BACK_S,
+    VARA_NOISE_DB, WSJTX_NOISE_DB,
 };
 use crate::flex_rx::{FlexRx, pick};
 use crate::flex_test::{
@@ -433,7 +434,15 @@ impl Tray {
         let Flex::On { rx, .. } = &self.flex else {
             return;
         };
+        let look_back = if vara_open(self.watch.open()) {
+            VARA_LOOK_BACK_S
+        } else {
+            RX_LOOK_BACK_S
+        };
         let moved = rx.levels.rx.lock().ok().and_then(|mut level| {
+            if (level.look_back_s() - look_back).abs() > f64::EPSILON {
+                level.set_look_back_s(look_back);
+            }
             ((level.target_db() - target).abs() > f64::EPSILON).then(|| {
                 level.set_target_db(target);
                 level.target_db()
@@ -446,7 +455,7 @@ impl Tray {
                 "no VARA program is open"
             };
             self.log(&format!(
-                "Receive audio: band noise now aimed at {now:.0} dB on WSJT-X's scale ({why})."
+                "Receive audio: band noise now aimed at {now:.0} dB on WSJT-X's scale, from the quietest moment of the last {look_back:.0} s ({why})."
             ));
         }
     }
