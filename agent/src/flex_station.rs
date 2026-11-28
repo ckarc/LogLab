@@ -2,8 +2,10 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 //! `station` with this computer's FlexRadio instead of a radio on a port,
-//! while the operator wants it (`flex on`, the tray's "Use FlexRadio"),
-//! as `FlexTest` proved it:
+//! while the operator wants it (`flex on`, the tray's "Use FlexRadio").
+//! Ticking it only arms it: the FlexRadio (SmartSDR first, if it isn't
+//! open) is started when a radio program starts, and let go once none
+//! has been open for a while ([`run`]). In use, as `FlexTest` proved it:
 //!
 //! - The Agent's own sound card, "LabLog Radio" ([`Plugged`]), plugged in
 //!   when the station starts and kept until it stops, so a program opened
@@ -97,10 +99,61 @@ impl Drop for Plugged {
     }
 }
 
-/// Uses this computer's FlexRadio until `flex` or `running` turns false
-/// or the radio is lost, then lets go of it. Turns `flex` false itself if
-/// the radio can't be used or is lost, so the tray unticks it.
+/// While `flex` is ticked (and `running`): armed, the FlexRadio is
+/// started only when a radio program starts (the panel's `launch` asks,
+/// or one is seen open), and let go again once no radio program has been
+/// open for [`LET_GO_AFTER`] (brian, 2026-11-28 17:28Z: "just because i
+/// checked use flex... does not mean i want it to start. i want it to
+/// start flex when i start one of the radio apps"). Turns `flex` false
+/// itself if the radio can't be used or is lost, so the tray unticks it.
 pub fn run(
+    plugged: &Plugged,
+    listen: SocketAddr,
+    limit: Duration,
+    running: &AtomicBool,
+    flex: &AtomicBool,
+    vara_db: &AtomicU64,
+) {
+    let still = || flex.load(Ordering::SeqCst) && running.load(Ordering::SeqCst);
+    while still() {
+        crate::launch::say(&records(), crate::launch::Flex::Armed);
+        let mut looked: Option<Instant> = None;
+        let wanted = loop {
+            if !still() {
+                break None;
+            }
+            if crate::launch::take_request(&records()) {
+                break Some("a radio program is starting".to_owned());
+            }
+            if looked.is_none_or(|at| at.elapsed() >= LOOK_FOR_PROGRAMS) {
+                looked = Some(Instant::now());
+                if crate::station::ProgramsOpen::now().any_open() {
+                    break Some("a radio program is open".to_owned());
+                }
+            }
+            std::thread::sleep(LOOK_EVERY);
+        };
+        let Some(why) = wanted else { break };
+        crate::print_event(&format!("FlexRadio: starting it: {why}."));
+        crate::launch::say(&records(), crate::launch::Flex::Wanted);
+        session(plugged, listen, limit, running, flex, vara_db);
+    }
+    if !flex.load(Ordering::SeqCst) || !running.load(Ordering::SeqCst) {
+        crate::launch::say(&records(), crate::launch::Flex::Off);
+    }
+}
+
+/// How long no radio program may be open before the FlexRadio is let go.
+const LET_GO_AFTER: Duration = Duration::from_secs(20);
+/// How often an armed Agent looks for an open radio program.
+const LOOK_FOR_PROGRAMS: Duration = Duration::from_secs(2);
+/// How often an armed Agent looks for a request.
+const LOOK_EVERY: Duration = Duration::from_millis(250);
+
+/// Uses this computer's FlexRadio until `flex` or `running` turns false,
+/// the radio is lost, or no radio program has been open for
+/// [`LET_GO_AFTER`], then lets go of it.
+fn session(
     plugged: &Plugged,
     listen: SocketAddr,
     limit: Duration,
@@ -145,6 +198,8 @@ pub fn run(
     let mut told = Instant::now();
     let serving = AtomicBool::new(true);
     let mut lost = false;
+    let mut idle = false;
+    let mut in_use = Instant::now();
     crate::show_until_stopped(shared.as_ref(), &heard, &serving, || {
         if let Some(closed) = open.closed_since() {
             crate::print_event(&format!(
@@ -169,8 +224,12 @@ pub fn run(
             println!("Flex levels: {}", rx.levels.describe());
         }
         lost = !rx.connected();
+        if open.any_open() || on_air.load(Ordering::SeqCst) {
+            in_use = Instant::now();
+        }
+        idle = in_use.elapsed() >= LET_GO_AFTER;
         let off = !flex.load(Ordering::SeqCst) && !on_air.load(Ordering::SeqCst);
-        if lost || off || !running.load(Ordering::SeqCst) {
+        if lost || off || idle || !running.load(Ordering::SeqCst) {
             serving.store(false, Ordering::SeqCst);
         }
     });
@@ -183,12 +242,18 @@ pub fn run(
     for done in rx.stop() {
         println!("FlexRadio: {done}");
     }
+    ended(lost, idle, flex);
+}
+
+/// Says how a session ended, for the panel's `launch` and the tray; on
+/// `lost`, unticks `flex`.
+fn ended(lost: bool, idle: bool, flex: &AtomicBool) {
     crate::launch::say(
         &records(),
         if lost || !flex.load(Ordering::SeqCst) {
             crate::launch::Flex::Off
         } else {
-            crate::launch::Flex::Wanted
+            crate::launch::Flex::Armed
         },
     );
     if lost {
@@ -197,6 +262,12 @@ pub fn run(
             "FlexRadio: off, lost: its audio stopped (SmartSDR closed, or the radio went).\n\
              -> Open SmartSDR with one slice, then use the FlexRadio again.",
         );
+    } else if idle && flex.load(Ordering::SeqCst) {
+        crate::print_event(&format!(
+            "FlexRadio: let go, no radio program has been open for {} s; its slice is put \
+             back as it was. Opening a radio program starts it again.",
+            LET_GO_AFTER.as_secs()
+        ));
     } else {
         crate::print_event("FlexRadio: off; its slice is put back as it was.");
     }

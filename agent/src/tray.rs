@@ -255,7 +255,8 @@ impl Said {
 #[must_use]
 pub fn flex_state(event: &str) -> Option<bool> {
     let first = event.lines().next()?;
-    if first.starts_with("FlexRadio: on") {
+    // Ticked: armed ("ready to use") until a radio program starts it.
+    if first.starts_with("FlexRadio: on") || first.starts_with("FlexRadio: ready to use") {
         Some(true)
     } else if first.starts_with("FlexRadio: off") {
         Some(false)
@@ -713,6 +714,14 @@ mod tests {
         );
         assert_eq!(
             flex_state("FlexRadio: looking for the one SmartSDR uses"),
+            None
+        );
+        assert_eq!(
+            flex_state("FlexRadio: ready to use: it starts when a radio program does."),
+            Some(true)
+        );
+        assert_eq!(
+            flex_state("FlexRadio: let go, no radio program has been open for 20 s."),
             None
         );
         assert_eq!(flex_state("radio: 14.074000 MHz USB"), None);
