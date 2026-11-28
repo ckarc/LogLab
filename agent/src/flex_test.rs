@@ -172,6 +172,12 @@ impl Watch {
         seen
     }
 
+    /// The watched programs open at the last look.
+    #[must_use]
+    pub fn open(&self) -> &[Program] {
+        self.open.as_deref().unwrap_or_default()
+    }
+
     /// Whether SmartSDR was open at the last look.
     #[must_use]
     pub fn smartsdr_open(&self) -> bool {
@@ -179,6 +185,30 @@ impl Watch {
             .as_ref()
             .is_some_and(|open| open.contains(&SMARTSDR))
     }
+}
+
+/// The programs that want VARA's louder receive audio rather than
+/// WSJT-X's: VARA itself and the programs that run it.
+pub const VARA_FAMILY: [&str; 5] = [
+    "VARA HF",
+    "VARA Chat",
+    "VARA FM",
+    "VarAC",
+    "Winlink Express",
+];
+
+/// Whether a VARA program is among `open`.
+#[must_use]
+pub fn vara_open(open: &[Program]) -> bool {
+    open.iter()
+        .any(|program| VARA_FAMILY.contains(&program.name))
+}
+
+/// Where the band noise is aimed, on WSJT-X's scale, while `open` are
+/// open: `vara_db` if a VARA program is, else `wsjtx_db` (WSJT-X's 30 dB).
+#[must_use]
+pub fn receive_target(open: &[Program], vara_db: f64, wsjtx_db: f64) -> f64 {
+    if vara_open(open) { vara_db } else { wsjtx_db }
 }
 
 /// The notice for the first look: which watched programs are open.
@@ -211,7 +241,10 @@ pub fn start() -> ExitCode {
 
 #[cfg(test)]
 mod tests {
-    use super::{Change, SMARTSDR, STATION_APPS, Seen, Watch, first_notice, running};
+    use super::{
+        Change, SMARTSDR, STATION_APPS, Seen, VARA_FAMILY, Watch, first_notice, receive_target,
+        running,
+    };
 
     /// Answers in the shape of `tasklist /NH /FO CSV`: a CSV line per
     /// program (name, PID, session name, session number, memory). The
@@ -348,5 +381,27 @@ mod tests {
             open: false,
         };
         assert_eq!(closed.notice(), "SmartSDR closed on this computer.");
+    }
+
+    #[test]
+    fn a_vara_program_open_gets_vara_receive_target() {
+        let by = |name: &str| {
+            STATION_APPS
+                .into_iter()
+                .find(|program| program.name == name)
+                .unwrap_or(SMARTSDR)
+        };
+        for name in VARA_FAMILY {
+            assert_eq!(by(name).name, name, "{name} is a watched program");
+        }
+        let target = |open: &[super::Program]| receive_target(open, 51.0, 30.0);
+        assert!((target(&[]) - 30.0).abs() < f64::EPSILON);
+        assert!((target(&[SMARTSDR, by("WSJT-X")]) - 30.0).abs() < f64::EPSILON);
+        assert!((target(&[SMARTSDR, by("VarAC")]) - 51.0).abs() < f64::EPSILON);
+        assert!((target(&[by("WSJT-X"), by("VARA HF")]) - 51.0).abs() < f64::EPSILON);
+        let mut watch = Watch::default();
+        assert!(watch.open().is_empty());
+        let _ = watch.saw(&["VARA.exe".to_owned(), "SmartSDR.exe".to_owned()]);
+        assert!((target(watch.open()) - 51.0).abs() < f64::EPSILON);
     }
 }
