@@ -320,6 +320,26 @@ impl Control {
         Err(format!("the FlexRadio didn't answer {command:?}"))
     }
 
+    /// Waits (see [`Control::watch`]) while the radio is already on the
+    /// air, keyed by SmartSDR (MOX, TUNE, VOX) or anyone else: the Agent
+    /// never takes over a radio that is transmitting, since turning its
+    /// transmit audio over to programs would put what they play on the
+    /// air (brian, 2026-11-28 15:37Z). Then whether SmartSDR has VOX on.
+    fn not_on_air(&mut self, wait: &Wait) -> Result<bool, String> {
+        self.watch(wait, |look| {
+            if look.on_air() {
+                Err(ON_AIR.to_owned())
+            } else {
+                Ok(())
+            }
+        })?;
+        Ok(self
+            .look
+            .transmit
+            .get("vox_enable")
+            .is_some_and(|on| on == "1"))
+    }
+
     /// Takes in `line` if it is a status line.
     fn take(&mut self, line: &str) {
         if let Line::Status(status) = flex::classify(line) {
@@ -529,6 +549,9 @@ impl Levels {
 pub struct FlexRx {
     /// The slice heard.
     pub slice: OurSlice,
+    /// Whether SmartSDR has VOX on: sound played to the radio then keys
+    /// it, so the Agent says so.
+    pub vox: bool,
     /// SmartSDR's client ID, which the audio connection is bound to.
     pub client_id: String,
     /// The radio's numbers for the audio streams.
@@ -571,6 +594,11 @@ impl Wait<'_> {
     }
 }
 
+/// Why the Agent won't use a radio that is already transmitting.
+pub const ON_AIR: &str = "the FlexRadio is transmitting and no program here keyed it \
+                          (MOX, TUNE or VOX in SmartSDR?), so the Agent won't use it until it \
+                          stops";
+
 impl FlexRx {
     /// Connects to `radio`, binds to SmartSDR's client `owner`, and starts
     /// the audio of its slice (see [`our_slice`]), without waiting.
@@ -608,7 +636,10 @@ impl FlexRx {
         control.look.bound = Some(owner);
         control.ask("sub slice all")?;
         control.ask("sub tx all")?;
+        // The interlock comes with the radio's status on some versions.
+        control.ask("sub radio all")?;
         let mut slice = control.watch(wait, |look| our_slice(&look.slices, owner))?;
+        let vox = control.not_on_air(wait)?;
         "0".clone_into(&mut slice.tx_dax_before);
         if control
             .look
@@ -681,6 +712,7 @@ impl FlexRx {
         };
         Ok(Self {
             slice,
+            vox,
             client_id,
             streams,
             buffer,
@@ -888,8 +920,8 @@ pub fn pick(
 #[cfg(test)]
 mod tests {
     use super::{
-        Control, FlexRx, OurSlice, PACKET_SAMPLES, Streams, Wait, answer_to, our_slice, pick,
-        put_back_commands, samples, set_up_commands, stream_id,
+        Control, FlexRx, ON_AIR, OurSlice, PACKET_SAMPLES, Streams, Wait, answer_to, our_slice,
+        pick, put_back_commands, samples, set_up_commands, stream_id,
     };
     use crate::flex_find::{Discovered, Seen};
     use std::collections::BTreeMap;
@@ -1022,11 +1054,55 @@ mod tests {
         Ok(())
     }
 
+    /// The Agent never takes over a radio that is already transmitting:
+    /// it waits for the interlock to leave the air, and gives up saying
+    /// why if it doesn't.
+    #[test]
+    fn never_takes_over_a_radio_on_the_air() -> Result<(), String> {
+        let listener = TcpListener::bind("127.0.0.1:0").map_err(|e| e.to_string())?;
+        let address = listener.local_addr().map_err(|e| e.to_string())?;
+        let radio = std::thread::spawn(move || {
+            let Ok((mut stream, _)) = listener.accept() else {
+                return;
+            };
+            let _ = writeln!(stream, "V1.4.0.0");
+            let _ = writeln!(stream, "S0|transmit vox_enable=1 dax=1");
+            let _ = writeln!(stream, "S0|interlock state=TRANSMITTING source=SW");
+            std::thread::sleep(Duration::from_millis(400));
+            let _ = writeln!(
+                stream,
+                "S0|interlock state=RECEIVE tx_client_handle=0x00000000"
+            );
+            std::thread::sleep(Duration::from_millis(300));
+        });
+        let mut control = Control::open(address)?;
+        let told = std::cell::RefCell::new(Vec::new());
+        let say = |why: &str| told.borrow_mut().push(why.to_owned());
+        // Not waiting: refused at once while it transmits.
+        while control.look.interlock.is_none() {
+            if let Some(line) = control.line()? {
+                control.take(&line);
+            }
+        }
+        assert_eq!(control.not_on_air(&Wait::none()), Err(ON_AIR.to_owned()));
+        // Waiting: it goes on once the radio is back in receive.
+        let wait = Wait {
+            until: Instant::now() + Duration::from_secs(5),
+            wanted: &|| true,
+            say: &say,
+        };
+        assert_eq!(control.not_on_air(&wait), Ok(true));
+        assert_eq!(*told.borrow(), [ON_AIR]);
+        radio.join().map_err(|_| "the pretend radio failed")?;
+        Ok(())
+    }
+
     #[test]
     fn hears_the_slice_then_puts_it_back() -> Result<(), String> {
         let (address, radio) = pretend_radio().ok_or("no pretend radio")?;
         let rx = FlexRx::start(address, 0x38F7_B742)?;
         assert_eq!(rx.slice.letter, "A");
+        assert!(!rx.vox);
         assert_eq!(rx.client_id, "114C1CFC-0000");
         assert_eq!(rx.slice.tx_dax_before, "0");
         assert_eq!(
@@ -1077,9 +1153,10 @@ mod tests {
                 "client bind client_id=114C1CFC-0000",
                 "sub slice all",
                 "sub tx all",
+                "sub radio all",
                 &format!(
                     "client udpport {}",
-                    heard[4].trim_start_matches("client udpport ")
+                    heard[5].trim_start_matches("client udpport ")
                 ),
                 "sub meter all",
                 "client set send_reduced_bw_dax=true",

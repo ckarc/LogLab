@@ -352,9 +352,22 @@ pub struct Look {
     pub transmit: BTreeMap<String, String>,
     /// Each band's own powers (`transmit band N ...`), by band number.
     pub bands: BTreeMap<u16, BTreeMap<String, String>>,
+    /// The transmit interlock's latest state (`interlock state=...`).
+    pub interlock: Option<String>,
 }
 
 impl Look {
+    /// Whether the transmit interlock says the radio is on the air (or
+    /// about to be, or still is until it unkeys).
+    #[must_use]
+    #[cfg(any(windows, test))]
+    pub fn on_air(&self) -> bool {
+        matches!(
+            self.interlock.as_deref(),
+            Some("PTT_REQUESTED" | "TRANSMITTING" | "UNKEY_REQUESTED")
+        )
+    }
+
     /// Takes in one status line.
     pub fn take(&mut self, status: &str) {
         if let Some(news) = client_news(status) {
@@ -366,6 +379,13 @@ impl Look {
                     }
                 }
                 ClientNews::Gone(gone) => self.clients.retain(|c| c.handle != gone),
+            }
+        } else if let Some(rest) = status.strip_prefix("interlock ") {
+            if let Some(state) = values(rest).remove("state")
+                && state.len() <= 24
+                && state.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
+            {
+                self.interlock = Some(state);
             }
         } else if let Some(rest) = status.strip_prefix("slice ") {
             let (number, rest) = rest.split_once(' ').unwrap_or((rest, ""));
