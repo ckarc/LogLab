@@ -2464,6 +2464,12 @@ impl ProgramsOpen {
         }
     }
 
+    /// Whether VARA or Winlink Express (which runs VARA) was open when
+    /// last looked: they want louder receive audio than WSJT-X.
+    pub(crate) fn vara_open(&self) -> bool {
+        self.open.contains("VARA") || self.open.contains("Winlink Express")
+    }
+
     /// The name of a program that was open when last looked and is closed
     /// now, if one is (and it's time to look again).
     pub(crate) fn closed_since(&mut self) -> Option<&'static str> {

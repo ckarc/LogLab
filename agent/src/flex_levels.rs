@@ -195,7 +195,19 @@ pub const WSJTX_FULL_SCALE_DB: f64 = 90.309;
 /// What WSJT-X's guide asks the band noise to read on that scale.
 pub const WSJTX_NOISE_DB: f64 = 30.0;
 /// The same, in dBFS RMS.
+#[cfg(test)]
 pub const RX_NOISE_DBFS: f64 = WSJTX_NOISE_DB - WSJTX_FULL_SCALE_DB;
+/// Where the band noise is aimed, on WSJT-X's scale, while a VARA program
+/// is open. WSJT-X's 30 dB left VARA HF's VU needle at the far left
+/// ("Audio Input: -43 dB", FL-1, 2026-11-28); VARA's quick guide asks only
+/// to "avoid the red zone". This is a starting point, 15 dB louder, to be
+/// set against VARA's VU at FL-1 with the tray's louder and quieter.
+pub const VARA_NOISE_DB: f64 = 45.0;
+/// How far one click of louder or quieter moves a receive target, in dB.
+pub const RX_TARGET_STEP_DB: f64 = 3.0;
+/// The quietest and loudest a receive target may be, on WSJT-X's scale.
+pub const RX_TARGET_LEAST_DB: f64 = 10.0;
+pub const RX_TARGET_MOST_DB: f64 = 80.0;
 /// The most receive audio is made louder, and quieter.
 const RX_MOST_DB: f64 = 40.0;
 /// The most the receive gain moves, in dB a second.
@@ -203,7 +215,10 @@ const RX_SLEW_DB_PER_S: f64 = 2.0;
 /// The noise is measured in stretches this long...
 const RX_WINDOW_S: f64 = 0.5;
 /// ...and is the quietest stretch of this long: a whole FT8 slot and more.
-const RX_LOOK_BACK_S: f64 = 15.0;
+pub const RX_LOOK_BACK_S: f64 = 15.0;
+/// The look-back while a VARA program is open: VARA isn't slotted, so the
+/// noise is followed within a few seconds rather than a whole FT8 slot.
+pub const VARA_LOOK_BACK_S: f64 = 3.0;
 /// Stretches dropped when a transmission starts (a second's worth).
 const RX_DROP_BEFORE: usize = 2;
 /// How long after a transmission measuring waits.
@@ -212,9 +227,13 @@ const RX_SETTLE_S: f64 = 2.0;
 const RX_SILENCE_DBFS: f64 = -110.0;
 
 /// The receive level: see the module notes.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct RxLevel {
     gain_db: f64,
+    /// Where the band noise is aimed, on WSJT-X's scale.
+    target_db: f64,
+    /// How far back the quietest stretch is looked for, in seconds.
+    look_back_s: f64,
     /// The stretch being measured: summed power, samples, seconds.
     power: f64,
     count: usize,
@@ -227,7 +246,51 @@ pub struct RxLevel {
     settle_s: f64,
 }
 
+impl Default for RxLevel {
+    fn default() -> Self {
+        Self {
+            gain_db: 0.0,
+            target_db: WSJTX_NOISE_DB,
+            look_back_s: RX_LOOK_BACK_S,
+            power: 0.0,
+            count: 0,
+            seconds: 0.0,
+            stretches: std::collections::VecDeque::new(),
+            was_on_air: false,
+            settle_s: 0.0,
+        }
+    }
+}
+
 impl RxLevel {
+    /// Where the band noise is aimed, on WSJT-X's scale.
+    #[must_use]
+    pub fn target_db(&self) -> f64 {
+        self.target_db
+    }
+
+    /// Aims the band noise at `db` on WSJT-X's scale, kept between
+    /// [`RX_TARGET_LEAST_DB`] and [`RX_TARGET_MOST_DB`]. The gain moves
+    /// there at its usual pace.
+    pub fn set_target_db(&mut self, db: f64) {
+        self.target_db = db.clamp(RX_TARGET_LEAST_DB, RX_TARGET_MOST_DB);
+    }
+
+    /// How far back the quietest stretch is looked for, in seconds.
+    #[must_use]
+    pub fn look_back_s(&self) -> f64 {
+        self.look_back_s
+    }
+
+    /// Looks back `seconds` (1 to [`RX_LOOK_BACK_S`]) for the quietest
+    /// stretch: shorter follows the noise sooner.
+    pub fn set_look_back_s(&mut self, seconds: f64) {
+        self.look_back_s = seconds.clamp(1.0, RX_LOOK_BACK_S);
+        while self.stretches.len() > self.stretches_kept() {
+            self.stretches.pop_front();
+        }
+    }
+
     /// The gain now, in dB.
     #[must_use]
     pub fn gain_db(&self) -> f64 {
@@ -237,7 +300,7 @@ impl RxLevel {
     /// The band noise as it arrives, in dBFS RMS, once 15 s are measured.
     #[must_use]
     pub fn noise_dbfs(&self) -> Option<f64> {
-        let full = Self::stretches_kept();
+        let full = self.stretches_kept();
         (self.stretches.len() >= full)
             .then(|| self.stretches.iter().copied().fold(f64::INFINITY, f64::min))
     }
@@ -249,10 +312,10 @@ impl RxLevel {
             .map(|noise| noise + self.gain_db + WSJTX_FULL_SCALE_DB)
     }
 
-    fn stretches_kept() -> usize {
-        // 30: exact.
+    fn stretches_kept(&self) -> usize {
+        // 2 to 30: exact.
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let kept = (RX_LOOK_BACK_S / RX_WINDOW_S).round() as usize;
+        let kept = (self.look_back_s / RX_WINDOW_S).round() as usize;
         kept
     }
 
@@ -297,11 +360,12 @@ impl RxLevel {
                 if db > RX_SILENCE_DBFS {
                     self.stretches.push_back(db);
                 }
-                while self.stretches.len() > Self::stretches_kept() {
+                while self.stretches.len() > self.stretches_kept() {
                     self.stretches.pop_front();
                 }
                 if let Some(noise) = self.noise_dbfs() {
-                    let wanted = (RX_NOISE_DBFS - noise).clamp(-RX_MOST_DB, RX_MOST_DB);
+                    let wanted = (self.target_db - WSJTX_FULL_SCALE_DB - noise)
+                        .clamp(-RX_MOST_DB, RX_MOST_DB);
                     let most = RX_SLEW_DB_PER_S * self.seconds;
                     self.gain_db += (wanted - self.gain_db).clamp(-most, most);
                 }
@@ -369,8 +433,9 @@ impl MeterIds {
 #[cfg(test)]
 mod tests {
     use super::{
-        LEAST_DRIVE_DB, MOST_DRIVE_DB, MeterIds, RX_NOISE_DBFS, RxLevel, START_DRIVE_DB, Step,
-        TxDrive, WSJTX_NOISE_DB, db, watts,
+        LEAST_DRIVE_DB, MOST_DRIVE_DB, MeterIds, RX_LOOK_BACK_S, RX_NOISE_DBFS, RX_TARGET_LEAST_DB,
+        RX_TARGET_MOST_DB, RX_TARGET_STEP_DB, RxLevel, START_DRIVE_DB, Step, TxDrive,
+        VARA_LOOK_BACK_S, VARA_NOISE_DB, WSJTX_NOISE_DB, db, watts,
     };
     use std::time::Duration;
 
@@ -524,6 +589,70 @@ mod tests {
             level.apply(&mut loud, 0.005, true);
         }
         assert!((level.gain_db() - held).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn receive_aims_the_band_noise_at_the_target_it_is_given() {
+        let mut level = RxLevel::default();
+        assert!((level.target_db() - WSJTX_NOISE_DB).abs() < f64::EPSILON);
+        level.set_target_db(VARA_NOISE_DB);
+        let mut packet = vec![0.0_f32; 120];
+        let mut second = 0.0;
+        for _ in 0..24_000 {
+            let amplitude = band(second, RX_NOISE_DBFS);
+            for (i, s) in packet.iter_mut().enumerate() {
+                *s = if i % 2 == 0 { amplitude } else { -amplitude };
+            }
+            level.apply(&mut packet, 0.005, false);
+            second += 0.005;
+        }
+        // The noise arrived at WSJT-X's 30 dB: VARA's target is 15 dB louder.
+        let reads = level.wsjtx_noise_db().unwrap_or_default();
+        assert!((reads - VARA_NOISE_DB).abs() < 0.5, "{reads}");
+        assert!((level.gain_db() - 15.0).abs() < 0.5);
+        // One click louder moves the target one step; targets stay within
+        // their bounds.
+        level.set_target_db(level.target_db() + RX_TARGET_STEP_DB);
+        assert!((level.target_db() - (VARA_NOISE_DB + RX_TARGET_STEP_DB)).abs() < f64::EPSILON);
+        level.set_target_db(500.0);
+        assert!((level.target_db() - RX_TARGET_MOST_DB).abs() < f64::EPSILON);
+        level.set_target_db(-5.0);
+        assert!((level.target_db() - RX_TARGET_LEAST_DB).abs() < f64::EPSILON);
+    }
+
+    #[test]
+    fn a_shorter_look_back_follows_the_noise_sooner() {
+        let mut level = RxLevel::default();
+        level.set_look_back_s(VARA_LOOK_BACK_S);
+        let mut packet = vec![0.0_f32; 120];
+        // Steady noise 15 dB too quiet: with a 3 s look-back the gain
+        // starts moving after 3 s, not 15.
+        let amplitude = {
+            #[allow(clippy::cast_possible_truncation)]
+            let a = 10_f64.powf((RX_NOISE_DBFS - 15.0) / 20.0) as f32;
+            a
+        };
+        for _ in 0..1000 {
+            for (i, s) in packet.iter_mut().enumerate() {
+                *s = if i % 2 == 0 { amplitude } else { -amplitude };
+            }
+            level.apply(&mut packet, 0.005, false);
+        }
+        // 5 s in: about 2 s of moving at 2 dB a second.
+        assert!(level.gain_db() > 3.0, "{}", level.gain_db());
+        let mut slow = RxLevel::default();
+        for _ in 0..1000 {
+            for (i, s) in packet.iter_mut().enumerate() {
+                *s = if i % 2 == 0 { amplitude } else { -amplitude };
+            }
+            slow.apply(&mut packet, 0.005, false);
+        }
+        assert!(slow.gain_db().abs() < f64::EPSILON, "{}", slow.gain_db());
+        // Bounds.
+        level.set_look_back_s(100.0);
+        assert!((level.look_back_s() - RX_LOOK_BACK_S).abs() < f64::EPSILON);
+        level.set_look_back_s(0.0);
+        assert!((level.look_back_s() - 1.0).abs() < f64::EPSILON);
     }
 
     #[test]

@@ -153,6 +153,7 @@ pub fn run(
         {
             crate::programs::set_up_for(sound, server.address(), crate::winlink::Tuning::Agent);
         }
+        aim_receive(&rx, open.vara_open());
         if told.elapsed() >= STATUS_EVERY {
             told = Instant::now();
             println!("Flex audio: {}", status(&rx, &plugged.feed));
@@ -181,6 +182,39 @@ pub fn run(
         );
     } else {
         crate::print_event("FlexRadio: off; its slice is put back as it was.");
+    }
+}
+
+/// Aims the receive audio for the programs open: VARA's louder target
+/// while VARA (`VarAC`'s or Winlink Express's) is open, else WSJT-X's.
+/// Logged when it moves.
+fn aim_receive(rx: &FlexRx, vara: bool) {
+    let target = if vara {
+        crate::flex_levels::VARA_NOISE_DB
+    } else {
+        crate::flex_levels::WSJTX_NOISE_DB
+    };
+    let look_back = if vara {
+        crate::flex_levels::VARA_LOOK_BACK_S
+    } else {
+        crate::flex_levels::RX_LOOK_BACK_S
+    };
+    let Ok(mut level) = rx.levels.rx.lock() else {
+        return;
+    };
+    if (level.look_back_s() - look_back).abs() > f64::EPSILON {
+        level.set_look_back_s(look_back);
+    }
+    if (level.target_db() - target).abs() > f64::EPSILON {
+        level.set_target_db(target);
+        let why = if vara {
+            "VARA is open"
+        } else {
+            "VARA isn't open"
+        };
+        println!(
+            "Flex levels: band noise now aimed at {target:.0} dB on WSJT-X's scale, from the quietest moment of the last {look_back:.0} s ({why})."
+        );
     }
 }
 

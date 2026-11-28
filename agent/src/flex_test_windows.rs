@@ -53,8 +53,14 @@ use native_windows_gui as nwg;
 
 use crate::flex::FlexRadio;
 use crate::flex_find::{LISTEN, discover, here_toward};
+use crate::flex_levels::{
+    RX_LOOK_BACK_S, RX_TARGET_LEAST_DB, RX_TARGET_MOST_DB, RX_TARGET_STEP_DB, VARA_LOOK_BACK_S,
+    VARA_NOISE_DB, WSJTX_NOISE_DB,
+};
 use crate::flex_rx::{FlexRx, pick};
-use crate::flex_test::{LOOK_EVERY_SECONDS, Seen, Watch, first_notice, running};
+use crate::flex_test::{
+    LOOK_EVERY_SECONDS, Seen, Watch, first_notice, receive_target, running, vara_open,
+};
 use crate::rigctld_server::{Server, Shared};
 use crate::sound_card::{Feed, NAME as CARD};
 use crate::sound_card_windows::Card;
@@ -132,6 +138,8 @@ struct Face {
     card: nwg::MenuItem,
     replug: nwg::MenuItem,
     flex: nwg::MenuItem,
+    louder: nwg::MenuItem,
+    quieter: nwg::MenuItem,
     quit: nwg::MenuItem,
 }
 
@@ -180,6 +188,20 @@ impl Face {
                 .text("Use FlexRadio")
                 .parent(&face.menu)
                 .build(&mut face.flex),
+        )?;
+        built(
+            nwg::MenuItem::builder()
+                .text(&format!("VARA receive louder (+{RX_TARGET_STEP_DB:.0} dB)"))
+                .parent(&face.menu)
+                .build(&mut face.louder),
+        )?;
+        built(
+            nwg::MenuItem::builder()
+                .text(&format!(
+                    "VARA receive quieter (-{RX_TARGET_STEP_DB:.0} dB)"
+                ))
+                .parent(&face.menu)
+                .build(&mut face.quieter),
         )?;
         built(
             nwg::MenuItem::builder()
@@ -354,6 +376,9 @@ struct Tray {
     answers: Arc<Mutex<Vec<Look>>>,
     flex: Flex,
     started: Arc<Mutex<Vec<Started>>>,
+    /// Where the band noise is aimed while a VARA program is open, on
+    /// WSJT-X's scale (louder and quieter move it).
+    vara_db: f64,
 }
 
 impl Tray {
@@ -389,6 +414,49 @@ impl Tray {
                 self.face.flex.set_checked(false);
             }
             Flex::On { .. } => self.stop_flex("Stopped using the FlexRadio."),
+        }
+    }
+
+    /// Louder (`by` > 0) or quieter VARA receive audio.
+    fn vara_receive(&mut self, by: f64) {
+        self.vara_db = (self.vara_db + by).clamp(RX_TARGET_LEAST_DB, RX_TARGET_MOST_DB);
+        self.say(&format!(
+            "VARA receive: band noise aimed at {:.0} dB on WSJT-X's scale while a VARA program is open.",
+            self.vara_db
+        ));
+        self.aim_receive();
+    }
+
+    /// Aims the receive audio for the programs open now: VARA's target
+    /// while a VARA program is open, else WSJT-X's. Logged when it moves.
+    fn aim_receive(&mut self) {
+        let target = receive_target(self.watch.open(), self.vara_db, WSJTX_NOISE_DB);
+        let Flex::On { rx, .. } = &self.flex else {
+            return;
+        };
+        let look_back = if vara_open(self.watch.open()) {
+            VARA_LOOK_BACK_S
+        } else {
+            RX_LOOK_BACK_S
+        };
+        let moved = rx.levels.rx.lock().ok().and_then(|mut level| {
+            if (level.look_back_s() - look_back).abs() > f64::EPSILON {
+                level.set_look_back_s(look_back);
+            }
+            ((level.target_db() - target).abs() > f64::EPSILON).then(|| {
+                level.set_target_db(target);
+                level.target_db()
+            })
+        });
+        if let Some(now) = moved {
+            let why = if vara_open(self.watch.open()) {
+                "a VARA program is open"
+            } else {
+                "no VARA program is open"
+            };
+            self.log(&format!(
+                "Receive audio: band noise now aimed at {now:.0} dB on WSJT-X's scale, from the quietest moment of the last {look_back:.0} s ({why})."
+            ));
         }
     }
 
@@ -435,6 +503,7 @@ impl Tray {
                         told: std::time::Instant::now(),
                     };
                     self.say(&said);
+                    self.aim_receive();
                 }
                 (Ok((rx, rig, _)), _) => {
                     let done = stop_both(rx, rig.ok());
@@ -537,6 +606,7 @@ impl Tray {
                 Err(_) => {}
             }
         }
+        self.aim_receive();
         self.check_flex();
     }
 
@@ -600,6 +670,7 @@ pub fn run() -> Result<(), String> {
         answers: Arc::default(),
         flex: Flex::Off,
         started: Arc::default(),
+        vara_db: VARA_NOISE_DB,
     };
     tray.log("FlexTest started.");
     // Logged with the first look's notice.
@@ -629,6 +700,12 @@ pub fn run() -> Result<(), String> {
             }
             nwg::Event::OnMenuItemSelected if handle == face.replug.handle => tray.replug(),
             nwg::Event::OnMenuItemSelected if handle == face.flex.handle => tray.flex_clicked(),
+            nwg::Event::OnMenuItemSelected if handle == face.louder.handle => {
+                tray.vara_receive(RX_TARGET_STEP_DB);
+            }
+            nwg::Event::OnMenuItemSelected if handle == face.quieter.handle => {
+                tray.vara_receive(-RX_TARGET_STEP_DB);
+            }
             nwg::Event::OnMenuItemSelected if handle == face.quit.handle => {
                 tray.quit();
                 nwg::stop_thread_dispatch();

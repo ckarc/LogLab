@@ -423,11 +423,18 @@ impl Levels {
             |_| "receive gain unknown".to_owned(),
             |rx| {
                 rx.wsjtx_noise_db().map_or_else(
-                    || format!("receive gain {:+.1} dB (measuring the noise)", rx.gain_db()),
+                    || {
+                        format!(
+                            "receive gain {:+.1} dB (measuring the noise; aiming for {:.0} dB on WSJT-X's scale)",
+                            rx.gain_db(),
+                            rx.target_db()
+                        )
+                    },
                     |reads| {
                         format!(
-                            "receive gain {:+.1} dB, band noise reads {reads:.0} dB on WSJT-X's scale",
-                            rx.gain_db()
+                            "receive gain {:+.1} dB, band noise reads {reads:.0} dB on WSJT-X's scale (aiming for {:.0})",
+                            rx.gain_db(),
+                            rx.target_db()
                         )
                     },
                 )
