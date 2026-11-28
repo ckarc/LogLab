@@ -618,19 +618,15 @@ pub fn still_there(look: &Look, owner: u32, number: u8) -> Result<(), String> {
     }
 }
 
-/// Why the Agent won't use a radio that is transmitting, keyed from
-/// `source` as the interlock says (brian, 2026-11-28 17:25Z: FL-1's
-/// radio was held keyed by `source=HWCW`, its CW key input).
+/// Why the Agent won't use a radio that is transmitting, with what the
+/// interlock says keyed it (`source`, as the radio reports it: a list of
+/// latched sources such as `SW` or `HWCW`; which input each stands for
+/// isn't documented, so it is shown as the radio says it).
 #[must_use]
 pub fn on_air_why(source: Option<&str>) -> String {
     match source {
-        Some("HWCW") => format!(
-            "{ON_AIR}. The radio says its hardware CW key input is keyed: check what is \
-             plugged into the FlexRadio's KEY jack (a shorted key or cable holds it on the air)"
-        ),
-        Some("SW") => format!("{ON_AIR}. The radio says software keyed it (MOX or TUNE?)"),
         Some(source) if !source.is_empty() => {
-            format!("{ON_AIR}. The radio says it was keyed from {source}")
+            format!("{ON_AIR} (the radio reports it keyed from source={source})")
         }
         _ => ON_AIR.to_owned(),
     }
@@ -1157,7 +1153,9 @@ mod tests {
         };
         assert_eq!(control.not_on_air(&wait, 0x38F7_B742, 1), Ok(true));
         assert_eq!(*told.borrow(), [on_air_why(Some("SW"))]);
-        assert!(on_air_why(Some("HWCW")).contains("KEY jack"));
+        assert!(
+            on_air_why(Some("HWCW")).ends_with("(the radio reports it keyed from source=HWCW)")
+        );
         assert_eq!(on_air_why(None), ON_AIR);
         radio.join().map_err(|_| "the pretend radio failed")?;
         Ok(())
