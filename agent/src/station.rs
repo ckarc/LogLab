@@ -894,6 +894,9 @@ struct Typing {
 /// Starts reading what the operator types, until quit or the input
 /// closes; either turns `running` false.
 fn start_typing(running: Arc<AtomicBool>) -> Typing {
+    // The FlexRadio is off at every start: a note left by an Agent that
+    // stopped must not hold the panel's programs back.
+    crate::launch::say(&records_folder(), crate::launch::Flex::Off);
     let typing = Typing {
         to_console: Arc::new(Mutex::new(None)),
         flex: Arc::new(AtomicBool::new(false)),
@@ -933,6 +936,7 @@ fn start_typing(running: Arc<AtomicBool>) -> Typing {
             }
         }
         crate::print_event("stopping: asked to quit.");
+        crate::launch::say(&records_folder(), crate::launch::Flex::Off);
         running.store(false, Ordering::SeqCst);
     });
     typing
@@ -976,6 +980,12 @@ fn flex_typed(flex: &AtomicBool, on: bool) {
         return;
     }
     let was = flex.swap(on, Ordering::SeqCst);
+    // Panel buttons (launch) wait while it's wanted and not ready yet.
+    if on && !was {
+        crate::launch::say(&records_folder(), crate::launch::Flex::Wanted);
+    } else if !on {
+        crate::launch::say(&records_folder(), crate::launch::Flex::Off);
+    }
     match (was, on) {
         (false, true) => crate::print_event(
             "FlexRadio: asked to use it, so the Agent lets go of any radio on a port first.",

@@ -108,8 +108,9 @@ pub fn run(
     flex: &AtomicBool,
     vara_db: &AtomicU64,
 ) {
-    let Some(rig) = start(plugged, listen, limit) else {
+    let Some(rig) = start_waiting(plugged, listen, limit, running, flex) else {
         flex.store(false, Ordering::SeqCst);
+        crate::launch::say(&records(), crate::launch::Flex::Off);
         return;
     };
     let Rig {
@@ -136,6 +137,9 @@ pub fn run(
              left as they are."
         )),
     }
+    // Rig control listens and the programs are set up: the panel's
+    // programs may start.
+    crate::launch::say(&records(), crate::launch::Flex::Ready);
     let on_air = shared.on_air();
     let mut open = crate::station::ProgramsOpen::now();
     let mut told = Instant::now();
@@ -179,6 +183,14 @@ pub fn run(
     for done in rx.stop() {
         println!("FlexRadio: {done}");
     }
+    crate::launch::say(
+        &records(),
+        if lost || !flex.load(Ordering::SeqCst) {
+            crate::launch::Flex::Off
+        } else {
+            crate::launch::Flex::Wanted
+        },
+    );
     if lost {
         flex.store(false, Ordering::SeqCst);
         crate::print_event(
@@ -238,10 +250,29 @@ struct Rig {
     heard: mpsc::Receiver<String>,
 }
 
-/// Finds this computer's FlexRadio, starts its audio into the card and
-/// serves its rig control on `listen`, saying what it did or why it
-/// couldn't.
-fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Option<Rig> {
+/// How long the Agent waits for SmartSDR to connect with a slice (having
+/// started it if it wasn't open) before giving up on the FlexRadio.
+const SMARTSDR_WAIT: Duration = Duration::from_mins(2);
+/// How often it looks again meanwhile.
+const LOOK_AGAIN: Duration = Duration::from_secs(2);
+
+/// The Agent's records folder, where the panel's `launch` reads how the
+/// FlexRadio stands.
+fn records() -> std::path::PathBuf {
+    crate::station::records_folder()
+}
+
+/// [`start`], first starting SmartSDR if it isn't open, and trying again
+/// while SmartSDR connects and opens its slice, for up to
+/// [`SMARTSDR_WAIT`] while the FlexRadio is still wanted; says why if it
+/// gives up.
+fn start_waiting(
+    plugged: &Plugged,
+    listen: SocketAddr,
+    limit: Duration,
+    running: &AtomicBool,
+    flex: &AtomicBool,
+) -> Option<Rig> {
     let failed = |why: &str| {
         crate::print_event(&format!(
             "FlexRadio: off, it couldn't be used: {why}\n\
@@ -253,20 +284,49 @@ fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Option<Rig> 
         return None;
     }
     crate::print_event("FlexRadio: looking for the one SmartSDR uses on this computer...");
-    let (radio, owner, model) = match discover(LISTEN).and_then(|heard| pick(&heard, here_toward)) {
-        Ok(found) => found,
-        Err(why) => {
-            failed(&why);
+    let began = Instant::now();
+    let mut started_smartsdr = false;
+    let mut said = String::new();
+    loop {
+        let why = match start(plugged, listen, limit) {
+            Ok(rig) => return Some(rig),
+            Err(why) => why,
+        };
+        if !started_smartsdr && crate::settings_file::running("SmartSDR.exe") == Ok(false) {
+            started_smartsdr = true;
+            match crate::smartsdr::start() {
+                Ok(exe) => crate::print_event(&format!(
+                    "FlexRadio: SmartSDR wasn't open, so the Agent started it ({}); waiting for \
+                     it to connect with a slice...",
+                    exe.display()
+                )),
+                Err(error) => {
+                    failed(&format!(
+                        "{why}; SmartSDR isn't open and couldn't be started: {error}"
+                    ));
+                    return None;
+                }
+            }
+        } else if said != why {
+            crate::print_event(&format!("FlexRadio: waiting: {why}"));
+            said.clone_from(&why);
+        }
+        let gave_up = began.elapsed() >= SMARTSDR_WAIT;
+        if gave_up || !flex.load(Ordering::SeqCst) || !running.load(Ordering::SeqCst) {
+            if gave_up {
+                failed(&format!("{why} (waited {} s)", SMARTSDR_WAIT.as_secs()));
+            }
             return None;
         }
-    };
-    let rx = match FlexRx::start(radio, owner) {
-        Ok(rx) => rx,
-        Err(why) => {
-            failed(&why);
-            return None;
-        }
-    };
+        std::thread::sleep(LOOK_AGAIN);
+    }
+}
+
+/// Finds this computer's FlexRadio, starts its audio into the card and
+/// serves its rig control on `listen`, or says why it couldn't.
+fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Result<Rig, String> {
+    let (radio, owner, model) = discover(LISTEN).and_then(|heard| pick(&heard, here_toward))?;
+    let rx = FlexRx::start(radio, owner)?;
     let (notes, heard) = mpsc::channel();
     let control = FlexRadio::open(&radio.to_string())
         .map_err(|error| error.0)
@@ -280,8 +340,7 @@ fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Option<Rig> 
         Ok(control) => control,
         Err(why) => {
             let _ = rx.stop();
-            failed(&format!("its rig control: {why}"));
-            return None;
+            return Err(format!("its rig control: {why}"));
         }
     };
     let shared = Arc::new(Shared::with_transmit(Box::new(control), limit).with_notes(notes));
@@ -289,8 +348,7 @@ fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Option<Rig> 
         Ok(server) => server,
         Err(why) => {
             let _ = rx.stop();
-            failed(&format!("rig control can't listen on {listen}: {why}"));
-            return None;
+            return Err(format!("rig control can't listen on {listen}: {why}"));
         }
     };
     plugged
@@ -314,7 +372,7 @@ fn start(plugged: &Plugged, listen: SocketAddr, limit: Duration) -> Option<Rig> 
         rx.slice.dax_before,
         rx.slice.tx_dax_before,
     );
-    Some(Rig {
+    Ok(Rig {
         rx,
         server,
         shared,
