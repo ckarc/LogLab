@@ -242,25 +242,38 @@ fn session(
     for done in rx.stop() {
         println!("FlexRadio: {done}");
     }
-    ended(lost, idle, flex);
+    // SmartSDR closed with no radio program open: the operator is done,
+    // so the Agent stays armed. With one still open, it unticks rather
+    // than start SmartSDR again behind the operator's back.
+    let lost_in_use = lost && crate::station::ProgramsOpen::now().any_open();
+    ended(lost, lost_in_use, idle, flex);
 }
 
-/// Says how a session ended, for the panel's `launch` and the tray; on
-/// `lost`, unticks `flex`.
-fn ended(lost: bool, idle: bool, flex: &AtomicBool) {
+/// Says how a session ended, for the panel's `launch` and the tray. When
+/// the radio was `lost` while a radio program was open (`lost_in_use`),
+/// unticks `flex`; lost with none open, it stays armed.
+fn ended(lost: bool, lost_in_use: bool, idle: bool, flex: &AtomicBool) {
+    if lost_in_use {
+        flex.store(false, Ordering::SeqCst);
+    }
     crate::launch::say(
         &records(),
-        if lost || !flex.load(Ordering::SeqCst) {
-            crate::launch::Flex::Off
-        } else {
+        if flex.load(Ordering::SeqCst) {
             crate::launch::Flex::Armed
+        } else {
+            crate::launch::Flex::Off
         },
     );
-    if lost {
-        flex.store(false, Ordering::SeqCst);
+    if lost_in_use {
         crate::print_event(
-            "FlexRadio: off, lost: its audio stopped (SmartSDR closed, or the radio went).\n\
-             -> Open SmartSDR with one slice, then use the FlexRadio again.",
+            "FlexRadio: off, lost: its audio stopped (SmartSDR closed, or the radio went) \
+             while a radio program was open.\n\
+             -> Open SmartSDR, then use the FlexRadio again.",
+        );
+    } else if lost && flex.load(Ordering::SeqCst) {
+        crate::print_event(
+            "FlexRadio: let go: SmartSDR closed and no radio program is open; its slice is \
+             put back as it was. Opening a radio program starts it again.",
         );
     } else if idle && flex.load(Ordering::SeqCst) {
         crate::print_event(&format!(
