@@ -68,6 +68,7 @@ mod journal;
 #[cfg(any(windows, test))]
 mod kenwood_cat;
 mod lab_stock;
+mod launch;
 #[cfg(any(windows, test))]
 mod mmsstv;
 mod mqtt;
@@ -91,6 +92,8 @@ mod serial_radio;
 mod settings_file;
 mod settings_record;
 mod setups;
+#[cfg(any(windows, test))]
+mod smartsdr;
 pub mod sound_card;
 #[cfg(windows)]
 mod sound_card_windows;
@@ -225,6 +228,10 @@ Usage:
                                        network and who uses each; then show
                                        the slice SmartSDR has open on this
                                        computer (changes nothing)
+  loglab-agent launch PROGRAM [ARGS]   start a station program (from the
+                                       FieldLab panel): while Use FlexRadio
+                                       is ticked, once the FlexRadio is
+                                       ready (at most 3 minutes)
   loglab-agent audio-devices           list this computer's sound devices
   loglab-agent rx-audio --from RADIO-SOUND [--to CABLE]
                                        receive: play the radio's audio into
@@ -371,6 +378,59 @@ fn parse_radio_agent(args: &[String]) -> Result<Command, String> {
     }
 }
 
+/// `command`, for a `verb` that takes no options.
+fn no_options(verb: &str, rest: &[String], command: Command) -> Result<Command, String> {
+    if rest.is_empty() {
+        Ok(command)
+    } else {
+        Err(format!("{verb} takes no options"))
+    }
+}
+
+/// `launch`'s words: the program to start, then its own arguments.
+fn launch_args(rest: &[String]) -> Result<Command, String> {
+    if rest.is_empty() {
+        Err(
+            "launch needs the program to start, like launch C:\\WSJT\\wsjtx\\bin\\wsjtx.exe"
+                .to_owned(),
+        )
+    } else {
+        Ok(Command::Launch(rest.to_vec()))
+    }
+}
+
+/// `launch PROGRAM [ARGUMENTS...]`: started with a console window (from
+/// the FieldLab panel), starts again without one and leaves, so no window
+/// stands open while it waits for the FlexRadio; then waits and starts
+/// the program.
+fn launch_command(words: &[String]) -> Result<(), String> {
+    const HIDDEN: &str = "LABLOG_LAUNCH_HIDDEN";
+    let Some((program, arguments)) = words.split_first() else {
+        return Err("launch needs the program to start".to_owned());
+    };
+    #[cfg(windows)]
+    if std::env::var_os(HIDDEN).is_none() {
+        use std::os::windows::process::CommandExt;
+        // Microsoft Learn, "Process Creation Flags": CREATE_NO_WINDOW.
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let exe = std::env::current_exe()
+            .map_err(|error| format!("can't tell where the Agent is: {error}"))?;
+        return std::process::Command::new(exe)
+            .arg("launch")
+            .args(words)
+            .env(HIDDEN, "1")
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+            .map(drop)
+            .map_err(|error| format!("can't start {program}: {error}"));
+    }
+    let _ = HIDDEN;
+    launch::run(&station::records_folder(), program, arguments)
+}
+
 /// Returns the line the Agent prints to identify itself.
 fn banner() -> String {
     format!("{} {VERSION}", product::current().command)
@@ -407,6 +467,8 @@ enum Command {
     CheckRig(Vec<String>),
     CivDemo,
     AudioDevices,
+    /// Start a station program once the FlexRadio is ready, if it's wanted.
+    Launch(Vec<String>),
     RxAudio {
         from: String,
         to: String,
@@ -534,12 +596,11 @@ fn parse(args: &[String]) -> Result<Command, String> {
     if verb == "flex" {
         return flex_command(rest);
     }
+    if verb == "launch" {
+        return launch_args(rest);
+    }
     if verb == "audio-devices" {
-        return if rest.is_empty() {
-            Ok(Command::AudioDevices)
-        } else {
-            Err("audio-devices takes no options".to_owned())
-        };
+        return no_options(verb, rest, Command::AudioDevices);
     }
     if verb == "rx-audio" {
         return rx_audio_command(rest);
@@ -555,11 +616,7 @@ fn parse(args: &[String]) -> Result<Command, String> {
         return station_tool_command(verb, rest);
     }
     if verb == "civ-demo" {
-        return if rest.is_empty() {
-            Ok(Command::CivDemo)
-        } else {
-            Err("civ-demo takes no options".to_owned())
-        };
+        return no_options(verb, rest, Command::CivDemo);
     }
     if verb == "check-rig" {
         if rest.is_empty() {
@@ -1624,6 +1681,7 @@ pub fn start(program: &'static product::Product) -> ExitCode {
             .and_then(|radio| station::check_writes_on(Box::new(radio), &address, None)),
         Ok(Command::Flex(address)) => flex_find::run(address.as_deref()),
         Ok(Command::AudioDevices) => audio_devices(),
+        Ok(Command::Launch(words)) => launch_command(&words),
         Ok(Command::RxAudio { from, to }) => rx_audio(&from, &to),
         Ok(Command::CivDemo) => civ_demo::run().map(|lines| {
             for line in lines {
@@ -2025,6 +2083,14 @@ mod tests {
     #[test]
     fn reads_the_audio_commands() {
         assert_eq!(parse(&args("audio-devices")), Ok(Command::AudioDevices));
+        assert_eq!(
+            parse(&args("launch C:/WSJT/wsjtx/bin/wsjtx.exe --rig-name=FL")),
+            Ok(Command::Launch(vec![
+                "C:/WSJT/wsjtx/bin/wsjtx.exe".to_owned(),
+                "--rig-name=FL".to_owned()
+            ]))
+        );
+        assert!(parse(&args("launch")).is_err());
         assert_eq!(parse(&args("flex")), Ok(Command::Flex(None)));
         assert_eq!(
             parse(&args("flex 10.73.10.233")),
