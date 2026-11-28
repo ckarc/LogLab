@@ -272,6 +272,8 @@ struct Face {
     auto: nwg::MenuItem,
     /// "Use FlexRadio", not there standing alone.
     flex: Option<nwg::MenuItem>,
+    /// VARA receive louder and quieter, beside Use FlexRadio.
+    vara: Option<(nwg::MenuItem, nwg::MenuItem)>,
     lab_menu: nwg::Menu,
     enroll: nwg::MenuItem,
     leave_out: nwg::MenuItem,
@@ -382,10 +384,7 @@ impl Face {
         face.separator()?;
         item("Auto mode", &face.menu, &mut face.auto)?;
         if !standalone {
-            // Unticked at every start: only the operator ticks it.
-            let mut flex = nwg::MenuItem::default();
-            item("Use FlexRadio", &face.menu, &mut flex)?;
-            face.flex = Some(flex);
+            face.flex_items()?;
         }
         built(
             nwg::Menu::builder()
@@ -494,11 +493,40 @@ impl Face {
         );
     }
 
+    /// Use FlexRadio, unticked at every start (only the operator ticks it),
+    /// and VARA receive louder and quieter.
+    fn flex_items(&mut self) -> Result<(), String> {
+        let item = |text: &str, parent: &nwg::Menu, item: &mut nwg::MenuItem| {
+            built(
+                nwg::MenuItem::builder()
+                    .text(text)
+                    .parent(parent)
+                    .build(item),
+            )
+        };
+        let mut flex = nwg::MenuItem::default();
+        item("Use FlexRadio", &self.menu, &mut flex)?;
+        self.flex = Some(flex);
+        let (mut louder, mut quieter) = (nwg::MenuItem::default(), nwg::MenuItem::default());
+        item("VARA receive louder (+3 dB)", &self.menu, &mut louder)?;
+        item("VARA receive quieter (-3 dB)", &self.menu, &mut quieter)?;
+        self.vara = Some((louder, quieter));
+        Ok(())
+    }
+
     /// What the menu item `handle` chooses, if it is one that types a line
     /// at `station`.
     fn chosen(&self, handle: nwg::ControlHandle, auto_on: bool, flex_on: bool) -> Option<Choice> {
         if self.flex.as_ref().is_some_and(|flex| flex.handle == handle) {
             return Some(Choice::Flex(!flex_on));
+        }
+        if let Some((louder, quieter)) = &self.vara {
+            if louder.handle == handle {
+                return Some(Choice::VaraReceive(true));
+            }
+            if quieter.handle == handle {
+                return Some(Choice::VaraReceive(false));
+            }
         }
         if handle == self.fix.handle {
             return Some(Choice::Fix);
@@ -712,6 +740,13 @@ impl Tray {
     }
 
     fn heard(&mut self, event: &str, pending: &mut Option<(u32, String, String)>) {
+        if event.starts_with("VARA receive: ") {
+            if matches!(self.awaiting, Some(Choice::VaraReceive(_))) {
+                self.awaiting = None;
+            }
+            self.face.notify(event);
+            return;
+        }
         if event.starts_with("FlexRadio: ") {
             if let Some(on) = tray::flex_state(event) {
                 self.flex = on;

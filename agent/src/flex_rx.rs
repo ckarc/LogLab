@@ -675,12 +675,14 @@ fn hear(socket: &UdpSocket, radio: IpAddr, stream: u32, into: &Into<'_>, running
         }
         let packet = &packet[..size];
         if let Some(mut samples) = samples(packet, stream) {
-            into.counts.packets.fetch_add(1, Ordering::Relaxed);
             let on_air = into.levels.on_air();
             if let Ok(mut rx) = into.levels.rx.lock() {
                 rx.apply(&mut samples, PACKET_SECONDS, on_air);
             }
             into.buffer.push(samples.into_iter());
+            // Counted once its samples are in the buffer, so whoever sees
+            // the count sees them too.
+            into.counts.packets.fetch_add(1, Ordering::Relaxed);
         } else {
             let readings = flex::meter_readings(packet);
             if readings.is_empty() {
