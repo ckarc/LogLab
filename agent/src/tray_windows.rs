@@ -754,7 +754,9 @@ impl Tray {
             if matches!(self.awaiting, Some(Choice::Flex(_))) {
                 self.awaiting = None;
             }
-            self.face.notify(event.lines().next().unwrap_or(event));
+            if let Some(balloon) = tray::flex_balloon(event) {
+                self.face.notify(&balloon);
+            }
             return;
         }
         match tray::classify(event) {
