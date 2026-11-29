@@ -265,6 +265,24 @@ pub fn flex_state(event: &str) -> Option<bool> {
     }
 }
 
+/// What a balloon by the clock says about a `FlexRadio: ` event, if
+/// anything: only what needs the operator (it couldn't be used, it was lost
+/// with a program open, VOX keys the radio, a program kept other sound
+/// devices). Routine changes (ready, starting, on, let go, asked to stop)
+/// pop up nothing: the menu's tick and the log show them (brian,
+/// 2026-11-29: the pop-ups stacked over the tray so he couldn't use it).
+#[must_use]
+pub fn flex_balloon(event: &str) -> Option<String> {
+    let first = event.lines().next()?;
+    let needs_operator = first.starts_with("FlexRadio: off, lost")
+        || first.starts_with("FlexRadio: off, it couldn't be used")
+        || first.starts_with("FlexRadio: couldn't")
+        || first.starts_with("FlexRadio: VOX is on")
+        || first.starts_with("FlexRadio: Windows doesn't show")
+        || first.contains(" is open with other sound devices");
+    needs_operator.then(|| first.to_owned())
+}
+
 /// The question number at the end of `station`'s ask: `(question 3)`.
 fn question_number(line: &str) -> Option<u32> {
     let start = line.rfind("(question ")? + "(question ".len();
@@ -542,8 +560,9 @@ pub fn quoted(option: &str) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::{
-        Choice, Grouper, Light, MY_SETUPS, Said, classify, flex_state, icon_file, log_since,
-        log_tail, newest_first, question_box, quoted, restore_menu, status, track_programs,
+        Choice, Grouper, Light, MY_SETUPS, Said, classify, flex_balloon, flex_state, icon_file,
+        log_since, log_tail, newest_first, question_box, quoted, restore_menu, status,
+        track_programs,
     };
 
     /// Every event `lines` make, in order.
@@ -725,6 +744,40 @@ mod tests {
             None
         );
         assert_eq!(flex_state("radio: 14.074000 MHz USB"), None);
+    }
+
+    #[test]
+    fn flex_balloons_only_when_the_operator_is_needed() {
+        for quiet in [
+            "FlexRadio: asked to stop using it.",
+            "FlexRadio: ready to use: opening a radio program starts it.",
+            "FlexRadio: starting it: VarAC.exe opened.",
+            "FlexRadio: on. Programs record LabLog Radio's Line, play to its Speakers.",
+            "FlexRadio: let go: SmartSDR closed and no radio program is open.",
+            "FlexRadio: off; its slice is put back as it was.",
+            "FlexRadio: waiting: SmartSDR isn't connected yet",
+            "FlexRadio: looking for the one SmartSDR uses on this computer...",
+        ] {
+            assert_eq!(flex_balloon(quiet), None, "{quiet}");
+        }
+        assert_eq!(
+            flex_balloon(
+                "FlexRadio: off, it couldn't be used: is SmartSDR connected? (waited 120 s)\n\
+                 -> Open SmartSDR on this computer with one slice, then use the FlexRadio again."
+            ),
+            Some(
+                "FlexRadio: off, it couldn't be used: is SmartSDR connected? (waited 120 s)"
+                    .to_owned()
+            )
+        );
+        assert!(
+            flex_balloon("FlexRadio: off, lost: its audio stopped.\n-> Open SmartSDR.").is_some()
+        );
+        assert!(flex_balloon("FlexRadio: VOX is on in SmartSDR, so any sound keys it.").is_some());
+        assert!(
+            flex_balloon("FlexRadio: WSJT-X is open with other sound devices, and keeps them.")
+                .is_some()
+        );
     }
 
     #[test]
