@@ -422,16 +422,11 @@ mod windows_api {
                 match todo {
                     Do::Nothing => {}
                     Do::Tell => crate::print_event(&tell(which)),
-                    Do::GiveUp(device) if !active(&devices, &device.id) => {
-                        if missing.insert(which) {
-                            crate::print_event(&super::missing(which, &device));
-                        }
-                    }
                     Do::GiveUp(device) => crate::print_event(&super::give_up(which, &device)),
                     // Not there (FL-1's speakers are its monitor's USB
                     // audio, gone while the monitor sleeps): nothing to put
                     // back; say so once until it is there again.
-                    Do::PutBack(device) if !active(&devices, &device.id) => {
+                    Do::PutBack(device) | Do::GiveUp(device) if !active(&devices, &device.id) => {
                         if missing.insert(which) {
                             crate::print_event(&super::missing(which, &device));
                         }
