@@ -32,6 +32,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::time::Instant;
 
 use crate::sound_card::{NAME as CARD, is_card};
 
@@ -109,13 +110,31 @@ pub enum Do {
     /// The card is the default and nothing is known to put back: say so,
     /// once.
     Tell,
+    /// Putting this device back didn't hold: Windows took the card again
+    /// [`MOST_TRIES`] times within [`TRIES_WITHIN`]. Say so, once; the
+    /// Keeper leaves this default alone for [`REST`].
+    GiveUp(Device),
 }
+
+/// How many put-backs of one default may not hold within [`TRIES_WITHIN`]
+/// before the Keeper rests (FL-1, 2026-11-28 22:28-03:55Z: it put the
+/// defaults back several times a second for five and a half hours, and
+/// programs on the default devices had broken sound meanwhile).
+pub const MOST_TRIES: usize = 3;
+/// See [`MOST_TRIES`].
+pub const TRIES_WITHIN: std::time::Duration = std::time::Duration::from_mins(1);
+/// How long the Keeper leaves a default alone after giving up on it.
+pub const REST: std::time::Duration = std::time::Duration::from_mins(10);
 
 /// The last default that wasn't the card, for each default.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Keeper {
     kept: BTreeMap<(Flow, Role), Device>,
     told: BTreeMap<(Flow, Role), bool>,
+    /// When each default was put back lately.
+    tries: BTreeMap<(Flow, Role), Vec<Instant>>,
+    /// Until when each default is left alone.
+    resting: BTreeMap<(Flow, Role), Instant>,
 }
 
 impl Keeper {
@@ -123,9 +142,29 @@ impl Keeper {
     /// none). Remembers `now` if it isn't the card. Returns whether the
     /// memory changed too, so it can be saved.
     pub fn saw(&mut self, which: (Flow, Role), now: Option<&Device>) -> (Do, bool) {
+        self.saw_at(which, now, Instant::now())
+    }
+
+    /// [`Keeper::saw`], at the time `at`.
+    pub fn saw_at(&mut self, which: (Flow, Role), now: Option<&Device>, at: Instant) -> (Do, bool) {
         match now {
             Some(device) if device.is_card() => match self.kept.get(&which) {
-                Some(kept) => (Do::PutBack(kept.clone()), false),
+                Some(_) if self.resting.get(&which).is_some_and(|until| at < *until) => {
+                    (Do::Nothing, false)
+                }
+                Some(kept) => {
+                    let kept = kept.clone();
+                    let tries = self.tries.entry(which).or_default();
+                    tries.retain(|tried| at.saturating_duration_since(*tried) < TRIES_WITHIN);
+                    tries.push(at);
+                    if tries.len() > MOST_TRIES {
+                        tries.clear();
+                        self.resting.insert(which, at + REST);
+                        (Do::GiveUp(kept), false)
+                    } else {
+                        (Do::PutBack(kept), false)
+                    }
+                }
                 None if self.told.insert(which, true) != Some(true) => (Do::Tell, false),
                 None => (Do::Nothing, false),
             },
@@ -139,6 +178,12 @@ impl Keeper {
             }
             None => (Do::Nothing, false),
         }
+    }
+
+    /// The device kept for `which`, if one is.
+    #[must_use]
+    pub fn kept(&self, which: (Flow, Role)) -> Option<&Device> {
+        self.kept.get(&which)
     }
 
     /// The memory as the file keeps it: one line a default, `flow role id`
@@ -215,6 +260,36 @@ pub fn tell(which: (Flow, Role)) -> String {
     )
 }
 
+/// What to say when the device to put back isn't there.
+#[must_use]
+pub fn missing(which: (Flow, Role), device: &Device) -> String {
+    format!(
+        "{CARD}: Windows made it the {} {} device because \"{}\" isn't there now (a monitor's \
+         speakers go while it sleeps); the Agent puts \"{}\" back once it is.",
+        which.0.word(),
+        which.1.word(),
+        device.name,
+        device.name
+    )
+}
+
+/// What to say when putting a default back doesn't hold.
+#[must_use]
+pub fn give_up(which: (Flow, Role), device: &Device) -> String {
+    format!(
+        "{CARD}: Windows keeps making it the {} {} device though the Agent put \"{}\" back \
+         {MOST_TRIES} times in {} s; the Agent leaves it for {} minutes rather than switch \
+         the default back and forth.\n-> In Windows' Sound settings, check \"{}\" is there and \
+         enabled, and pick it.",
+        which.0.word(),
+        which.1.word(),
+        device.name,
+        TRIES_WITHIN.as_secs(),
+        REST.as_secs() / 60,
+        device.name
+    )
+}
+
 /// What to say once a default is put back.
 #[must_use]
 pub fn put_back(which: (Flow, Role), device: &Device) -> String {
@@ -244,8 +319,8 @@ mod windows_api {
 
     use windows::Win32::Devices::FunctionDiscovery::PKEY_Device_FriendlyName;
     use windows::Win32::Media::Audio::{
-        ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture, eCommunications,
-        eConsole, eRender,
+        DEVICE_STATE_ACTIVE, ERole, IMMDevice, IMMDeviceEnumerator, MMDeviceEnumerator, eCapture,
+        eCommunications, eConsole, eRender,
     };
     use windows::Win32::System::Com::StructuredStorage::{
         PropVariantClear, PropVariantToStringAlloc,
@@ -331,14 +406,36 @@ mod windows_api {
         };
         let file = path(records);
         let mut keeper = Keeper::from_text(&std::fs::read_to_string(&file).unwrap_or_default());
+        let mut missing = std::collections::BTreeSet::new();
         loop {
             let mut changed = false;
             for which in super::ALL {
+                if missing.contains(&which)
+                    && keeper
+                        .kept(which)
+                        .is_some_and(|device| active(&devices, &device.id))
+                {
+                    missing.remove(&which);
+                }
                 let (todo, remembered) = keeper.saw(which, default(&devices, which).as_ref());
                 changed |= remembered;
                 match todo {
                     Do::Nothing => {}
                     Do::Tell => crate::print_event(&tell(which)),
+                    Do::GiveUp(device) if !active(&devices, &device.id) => {
+                        if missing.insert(which) {
+                            crate::print_event(&super::missing(which, &device));
+                        }
+                    }
+                    Do::GiveUp(device) => crate::print_event(&super::give_up(which, &device)),
+                    // Not there (FL-1's speakers are its monitor's USB
+                    // audio, gone while the monitor sleeps): nothing to put
+                    // back; say so once until it is there again.
+                    Do::PutBack(device) if !active(&devices, &device.id) => {
+                        if missing.insert(which) {
+                            crate::print_event(&super::missing(which, &device));
+                        }
+                    }
                     Do::PutBack(device) => match set_default(&device.id, which.1) {
                         Ok(()) => crate::print_event(&put_back(which, &device)),
                         Err(why) => crate::print_event(&format!(
@@ -412,6 +509,20 @@ mod windows_api {
         }
     }
 
+    /// Whether the device `id` is there and working (Microsoft Learn:
+    /// `IMMDeviceEnumerator::GetDevice`, `IMMDevice::GetState`).
+    fn active(devices: &IMMDeviceEnumerator, id: &str) -> bool {
+        let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
+        // SAFETY: documented calls on a live enumerator; `wide` is a
+        // nul-terminated UTF-16 string that outlives the call.
+        unsafe {
+            devices
+                .GetDevice(PCWSTR(wide.as_ptr()))
+                .and_then(|device| device.GetState())
+                .is_ok_and(|state| state == DEVICE_STATE_ACTIVE)
+        }
+    }
+
     /// Makes the device `id` Windows' default for `which` role.
     fn set_default(id: &str, which: Role) -> Result<(), String> {
         let wide: Vec<u16> = id.encode_utf16().chain(std::iter::once(0)).collect();
@@ -441,6 +552,49 @@ mod tests {
     }
 
     const PLAYBACK: (Flow, Role) = (Flow::Render, Role::Console);
+
+    #[test]
+    fn a_put_back_that_does_not_hold_is_left_alone_for_a_while() {
+        use super::{MOST_TRIES, REST, TRIES_WITHIN};
+        use std::time::{Duration, Instant};
+        let mut keeper = Keeper::default();
+        let speakers = device("{0.0.0}.{a}", "Speakers (Thinkcentre)");
+        let card = device("{0.0.0}.{b}", "LabLog TX (LabLog Radio)");
+        let start = Instant::now();
+        let _ = keeper.saw_at(PLAYBACK, Some(&speakers), start);
+        let mut at = start;
+        for _ in 0..MOST_TRIES {
+            at += Duration::from_secs(1);
+            assert_eq!(
+                keeper.saw_at(PLAYBACK, Some(&card), at),
+                (Do::PutBack(speakers.clone()), false)
+            );
+        }
+        at += Duration::from_secs(1);
+        assert_eq!(
+            keeper.saw_at(PLAYBACK, Some(&card), at),
+            (Do::GiveUp(speakers.clone()), false)
+        );
+        // Resting: nothing, not even a word.
+        assert_eq!(
+            keeper.saw_at(PLAYBACK, Some(&card), at + Duration::from_mins(1)),
+            (Do::Nothing, false)
+        );
+        // After the rest it tries again.
+        assert_eq!(
+            keeper.saw_at(PLAYBACK, Some(&card), at + REST),
+            (Do::PutBack(speakers.clone()), false)
+        );
+        // Put-backs spread out more than TRIES_WITHIN apart never give up.
+        let mut calm = Keeper::default();
+        let _ = calm.saw_at(PLAYBACK, Some(&speakers), start);
+        for n in 1..10u32 {
+            assert_eq!(
+                calm.saw_at(PLAYBACK, Some(&card), start + TRIES_WITHIN * n),
+                (Do::PutBack(speakers.clone()), false)
+            );
+        }
+    }
 
     #[test]
     fn the_card_as_a_default_is_put_back_to_the_last_other_device() {
