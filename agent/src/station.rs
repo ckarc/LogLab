@@ -2503,11 +2503,36 @@ const SET_UP_PROGRAMS: [(&str, &str); 6] = [
     ("mmsstv.exe", "MMSSTV"),
 ];
 
+/// Radio programs whose settings the Agent leaves alone, by executable,
+/// and the names they are shown by. Each is pointed at the Agent's rig
+/// control in its own settings (`Data2G`'s Rig tab: Hamlib NET rigctl, PTT
+/// CAT; RFCHAT reads and tunes the radio through it), and an open one
+/// counts as a radio program all the same: the FlexRadio starts for it
+/// and isn't let go while it runs (brian, 2026-12-13: "lets include the
+/// RFCHAT into agent along with data2g"). `Data2G`'s station runs as its
+/// window (`data2g-gui`), its browser panel (`data2g-web`) or headless
+/// (`data2g-host`, which RFCHAT may start itself).
+#[cfg(any(windows, test))]
+const RADIO_ONLY_PROGRAMS: [(&str, &str); 4] = [
+    ("rfchat.exe", "RFCHAT"),
+    ("data2g-gui.exe", "Data2G"),
+    ("data2g-web.exe", "Data2G"),
+    ("data2g-host.exe", "Data2G"),
+];
+
+/// Whether the Agent sets up the settings of the program shown as `name`
+/// (one of [`SET_UP_PROGRAMS`]), so has work to do when it closes.
+#[cfg(any(windows, test))]
+fn sets_up(name: &str) -> bool {
+    SET_UP_PROGRAMS.iter().any(|(_, set_up)| *set_up == name)
+}
+
 /// How often the Agent looks for a program that has closed.
 #[cfg(windows)]
 const LOOK_FOR_CLOSED: Duration = Duration::from_secs(5);
 
-/// Which of the programs the Agent sets up are open, looked at every
+/// Which radio programs are open, those the Agent sets up and those it
+/// leaves alone ([`RADIO_ONLY_PROGRAMS`]), looked at every
 /// [`LOOK_FOR_CLOSED`].
 #[cfg(windows)]
 pub(crate) struct ProgramsOpen {
@@ -2535,8 +2560,9 @@ impl ProgramsOpen {
         !self.open.is_empty()
     }
 
-    /// The name of a program that was open when last looked and is closed
-    /// now, if one is (and it's time to look again).
+    /// The name of a program the Agent sets up that was open when last
+    /// looked and is closed now, if one is (and it's time to look again).
+    /// One it leaves alone closing needs nothing set up.
     pub(crate) fn closed_since(&mut self) -> Option<&'static str> {
         if self.looked.elapsed() < LOOK_FOR_CLOSED {
             return None;
@@ -2547,7 +2573,7 @@ impl ProgramsOpen {
             return None;
         }
         let now = open_programs(&list);
-        let closed = self.open.difference(&now).next().copied();
+        let closed = closed_set_up(&self.open, &now);
         self.open = now;
         closed
     }
@@ -2564,8 +2590,18 @@ fn tasklist() -> String {
         .unwrap_or_default()
 }
 
-/// The programs the Agent sets up that `tasklist`'s CSV `list` shows
-/// running, by the names they are shown by.
+/// A program the Agent sets up that was open `before` and isn't `now`.
+#[cfg(any(windows, test))]
+fn closed_set_up(
+    before: &HashSet<&'static str>,
+    now: &HashSet<&'static str>,
+) -> Option<&'static str> {
+    before.difference(now).copied().find(|name| sets_up(name))
+}
+
+/// The radio programs (those the Agent sets up and those it leaves alone)
+/// that `tasklist`'s CSV `list` shows running, by the names they are shown
+/// by.
 #[cfg(any(windows, test))]
 fn open_programs(list: &str) -> HashSet<&'static str> {
     let images: HashSet<String> = list
@@ -2575,6 +2611,7 @@ fn open_programs(list: &str) -> HashSet<&'static str> {
         .collect();
     SET_UP_PROGRAMS
         .iter()
+        .chain(&RADIO_ONLY_PROGRAMS)
         .filter(|(image, _)| images.contains(*image))
         .map(|(_, name)| *name)
         .collect()
@@ -3440,14 +3477,15 @@ pub fn startup(what: &str, options: &[String]) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
     use std::net::SocketAddr;
     use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
     use std::sync::{Arc, Mutex, RwLock};
     use std::time::{Duration, UNIX_EPOCH};
 
     use super::{
-        DRIVE_ASK, Desk, DriveTried, Ended, LabRadio, Lost, Programs, Typed, compared,
-        compared_all, drive_offer, lab_locked, lab_plan, open_programs, restore_plan,
+        DRIVE_ASK, Desk, DriveTried, Ended, LabRadio, Lost, Programs, Typed, closed_set_up,
+        compared, compared_all, drive_offer, lab_locked, lab_plan, open_programs, restore_plan,
         startup_command, typed, wait_for_radio,
     };
     use crate::civ_pretend::PretendCiv;
@@ -3842,6 +3880,38 @@ mod tests {
         assert_eq!(open.len(), 2);
         assert!(open.contains("VARA") && open.contains("WSJT-X"));
         assert!(open_programs("").is_empty());
+    }
+
+    #[test]
+    fn rfchat_and_data2g_are_radio_programs() {
+        // As Windows lists them, case and all.
+        let list = "\"RFCHAT.exe\",\"6120\",\"Console\",\"1\",\"90,000 K\"\r\n\
+                    \"data2g-gui.exe\",\"6200\",\"Console\",\"1\",\"120,000 K\"\r\n";
+        let open = open_programs(list);
+        assert_eq!(open.len(), 2);
+        assert!(open.contains("RFCHAT") && open.contains("Data2G"));
+        for image in ["data2g-host.exe", "data2g-web.exe"] {
+            let line = format!("\"{image}\",\"7000\",\"Console\",\"1\",\"50,000 K\"\r\n");
+            assert!(open_programs(&line).contains("Data2G"), "{image}");
+        }
+        // Data2G's FM build is for another radio, and isn't one.
+        assert!(
+            open_programs("\"data2g-gui-fm.exe\",\"1\",\"Console\",\"1\",\"1 K\"\r\n").is_empty()
+        );
+    }
+
+    #[test]
+    fn only_a_program_the_agent_sets_up_closing_means_setting_up() {
+        let both = open_programs(
+            "\"rfchat.exe\",\"1\",\"Console\",\"1\",\"1 K\"\r\n\
+             \"fldigi.exe\",\"2\",\"Console\",\"1\",\"1 K\"\r\n",
+        );
+        let fldigi_only = open_programs("\"fldigi.exe\",\"2\",\"Console\",\"1\",\"1 K\"\r\n");
+        // RFCHAT closing: the Agent leaves its settings alone.
+        assert_eq!(closed_set_up(&both, &fldigi_only), None);
+        // fldigi closing: it is set up again.
+        assert_eq!(closed_set_up(&fldigi_only, &HashSet::new()), Some("fldigi"));
+        assert_eq!(closed_set_up(&both, &HashSet::new()), Some("fldigi"));
     }
 
     #[test]
