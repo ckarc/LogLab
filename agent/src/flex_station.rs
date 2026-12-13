@@ -287,7 +287,8 @@ fn ended(lost: bool, lost_in_use: bool, idle: bool, flex: &AtomicBool) {
 }
 
 /// Aims the receive audio for the programs open: VARA's louder target
-/// while VARA (`VarAC`'s or Winlink Express's) is open, else WSJT-X's.
+/// while a burst modem is open (VARA, for `VarAC` or Winlink Express, or
+/// Data2G), else WSJT-X's.
 /// Logged when it moves.
 fn aim_receive(rx: &FlexRx, vara: bool, vara_db: f64) {
     let target = if vara {
@@ -309,9 +310,9 @@ fn aim_receive(rx: &FlexRx, vara: bool, vara_db: f64) {
     if (level.target_db() - target).abs() > f64::EPSILON {
         level.set_target_db(target);
         let why = if vara {
-            "VARA is open"
+            "VARA or Data2G is open"
         } else {
-            "VARA isn't open"
+            "neither VARA nor Data2G is open"
         };
         println!(
             "Flex levels: band noise now aimed at {target:.0} dB on WSJT-X's scale, from the quietest moment of the last {look_back:.0} s ({why})."

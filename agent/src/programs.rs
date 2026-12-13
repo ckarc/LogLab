@@ -4,7 +4,8 @@
 //! Setting up the programs on this computer that use the radio, so each
 //! works through the Agent with nothing typed in: WSJT-X and `JS8Call` (see
 //! `qt_settings`), fldigi (see `fldigi`), and MMSSTV's receive audio (see
-//! `mmsstv`), and Winlink Express's VARA radio setup (see `winlink`). VARA is
+//! `mmsstv`), Data2G (see `data2g`), and Winlink Express's VARA radio setup
+//! (see `winlink`). VARA is
 //! set up the same way (see `vara`, called from
 //! `station`). The call and grid square each program sends are the ones
 //! the station keeps up to date (see `sends_as`).
@@ -21,7 +22,7 @@ use crate::audio::RECEIVE_CABLE_OUT;
 use crate::audio_windows::{Station, device_names};
 use crate::settings_file::{self, Change, Outcome};
 use crate::vara::as_vara_names_it;
-use crate::{fldigi, mmsstv, qt_settings, winlink};
+use crate::{data2g, fldigi, mmsstv, qt_settings, winlink};
 
 /// Sets up every program found, for the radio at `radio` and the audio
 /// `station` carries; `tuning` says whether Winlink Express tunes the
@@ -83,6 +84,9 @@ pub fn set_up_for(sound: Sound<'_>, radio: SocketAddr, tuning: winlink::Tuning<'
         };
         say("fldigi", &path, fldigi::set(&path, &wanted));
     }
+    if let Some(path) = data2g::find() {
+        set_up_data2g(&path, sound, radio, sends.call.clone());
+    }
     if let Some(path) = winlink::find()
         && closed("Winlink Express", winlink::IMAGE)
     {
@@ -97,6 +101,32 @@ pub fn set_up_for(sound: Sound<'_>, radio: SocketAddr, tuning: winlink::Tuning<'
              a radio only through a COM port)."
         );
     }
+}
+
+/// Sets up Data2G's settings file at `path` for `sound`, rig control at
+/// `radio` and the station's `call`, if none of its programs is running.
+fn set_up_data2g(path: &Path, sound: Sound<'_>, radio: SocketAddr, call: Option<String>) {
+    match data2g::running() {
+        Ok(false) => {}
+        Ok(true) => {
+            println!(
+                "Data2G: running, so its settings were left alone (it reads them only when it \
+                 starts).\n  -> Close Data2G: the Agent sets it up as soon as it closes."
+            );
+            return;
+        }
+        Err(why) => {
+            println!("Data2G: its settings were left alone ({why}).");
+            return;
+        }
+    }
+    let wanted = data2g::Wanted {
+        input: sound.input.to_owned(),
+        output: sound.output.to_owned(),
+        radio,
+        call,
+    };
+    say("Data2G", path, data2g::set(path, &wanted));
 }
 
 /// Where a program plays its transmit audio: the transmit cable, or
@@ -132,14 +162,19 @@ fn say(app: &str, path: &Path, outcome: Result<Outcome, String>) {
     match outcome {
         Ok(Outcome::AlreadySet) => println!("{app}: already set up for the Agent."),
         Ok(Outcome::Changed(changes)) => {
-            println!(
-                "{app}: set up for the Agent in {} (the file as first found is kept as {}):",
-                path.display(),
-                settings_file::original(path)
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-            );
+            let kept = settings_file::original(path);
+            if kept.exists() {
+                println!(
+                    "{app}: set up for the Agent in {} (the file as first found is kept as {}):",
+                    path.display(),
+                    kept.file_name().unwrap_or_default().to_string_lossy()
+                );
+            } else {
+                println!(
+                    "{app}: set up for the Agent in {} (a new file: {app} hadn't saved one yet):",
+                    path.display()
+                );
+            }
             for Change { key, before, after } in changes {
                 println!(
                     "  {key}: {after:?} (was {})",
