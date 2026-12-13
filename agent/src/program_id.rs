@@ -125,6 +125,10 @@ pub fn setup_for(executable: &str) -> Option<&'static str> {
         Some("fldigi")
     } else if stem == "mmsstv" {
         Some("SSTV")
+    } else if matches!(stem, "data2g-gui" | "data2g-web" | "data2g-host") {
+        // Data2G's window, browser panel or headless host: whichever runs
+        // keys the radio through the Agent (see `data2g`).
+        Some("Data2G")
     } else {
         None
     }
@@ -301,6 +305,15 @@ mod tests {
         assert_eq!(setup_for("js8call.exe"), Some("JS8"));
         assert_eq!(setup_for("fldigi.exe"), Some("fldigi"));
         assert_eq!(setup_for("Mmsstv.exe"), Some("SSTV"));
+        for data2g in [
+            "data2g-gui.exe",
+            r"C:\Program Files\Data2G\data2g-host.exe",
+            "Data2G-Web.exe",
+        ] {
+            assert_eq!(setup_for(data2g), Some("Data2G"), "{data2g}");
+        }
+        // RFCHAT reads and tunes the radio, but Data2G is what transmits.
+        assert_eq!(setup_for("RFCHAT.exe"), None);
         assert_eq!(setup_for(r"C:\Program Files\N1MM\N1MMLogger.net.exe"), None);
         // The Agent's own VARA proxy, keying for Winlink Express.
         assert_eq!(setup_for(r"C:\LabLog\loglab-agent.exe"), Some("VARA"));
