@@ -2494,13 +2494,19 @@ fn answer_reads(uplink: &Uplink, lab: &LabRadio) {
 /// The programs whose settings the Agent sets up, by executable, and the
 /// names they are shown by.
 #[cfg(any(windows, test))]
-const SET_UP_PROGRAMS: [(&str, &str); 6] = [
+const SET_UP_PROGRAMS: [(&str, &str); 9] = [
     ("vara.exe", "VARA"),
     ("rms express.exe", "Winlink Express"),
     ("wsjtx.exe", "WSJT-X"),
     ("js8call.exe", "JS8Call"),
     ("fldigi.exe", "fldigi"),
     ("mmsstv.exe", "MMSSTV"),
+    // Data2G's window, its browser panel and its headless host: one
+    // program, one settings file (see `data2g`). Its FM build
+    // (`data2g-gui-fm.exe` and so on) isn't in its releases yet.
+    ("data2g-gui.exe", "Data2G"),
+    ("data2g-web.exe", "Data2G"),
+    ("data2g-host.exe", "Data2G"),
 ];
 
 /// How often the Agent looks for a program that has closed.
@@ -2524,10 +2530,11 @@ impl ProgramsOpen {
         }
     }
 
-    /// Whether VARA or Winlink Express (which runs VARA) was open when
-    /// last looked: they want louder receive audio than WSJT-X.
+    /// Whether a burst modem was open when last looked: VARA, Winlink
+    /// Express (which runs VARA) or Data2G. They want louder receive audio
+    /// than WSJT-X, and aren't slotted (see `flex_levels`).
     pub(crate) fn vara_open(&self) -> bool {
-        self.open.contains("VARA") || self.open.contains("Winlink Express")
+        modem_open(&self.open)
     }
 
     /// Whether any of the programs was open when last looked.
@@ -2551,6 +2558,19 @@ impl ProgramsOpen {
         self.open = now;
         closed
     }
+}
+
+/// Whether `open` (as [`open_programs`] names them) holds a burst modem:
+/// VARA, Winlink Express (which runs VARA) or Data2G. Data2G's user guide
+/// asks for band noise "well up the bar in the green" on its own meter
+/// (`docs/user-guide.md`, "Setting up the radio itself"), and it sends
+/// bursts when it has something to send, as VARA does, so it is aimed as
+/// VARA is until it is measured at the radio.
+#[cfg(any(windows, test))]
+fn modem_open(open: &HashSet<&'static str>) -> bool {
+    ["VARA", "Winlink Express", "Data2G"]
+        .iter()
+        .any(|modem| open.contains(modem))
 }
 
 /// Windows' list of running programs, as `tasklist` writes it in CSV, or
@@ -3447,7 +3467,7 @@ mod tests {
 
     use super::{
         DRIVE_ASK, Desk, DriveTried, Ended, LabRadio, Lost, Programs, Typed, compared,
-        compared_all, drive_offer, lab_locked, lab_plan, open_programs, restore_plan,
+        compared_all, drive_offer, lab_locked, lab_plan, modem_open, open_programs, restore_plan,
         startup_command, typed, wait_for_radio,
     };
     use crate::civ_pretend::PretendCiv;
@@ -3842,6 +3862,21 @@ mod tests {
         assert_eq!(open.len(), 2);
         assert!(open.contains("VARA") && open.contains("WSJT-X"));
         assert!(open_programs("").is_empty());
+    }
+
+    #[test]
+    fn data2g_is_a_program_the_agent_sets_up_and_a_burst_modem() {
+        for image in ["data2g-gui.exe", "Data2G-Web.exe", "data2g-host.exe"] {
+            let line = format!("\"{image}\",\"7000\",\"Console\",\"1\",\"50,000 K\"\r\n");
+            let open = open_programs(&line);
+            assert!(open.contains("Data2G"), "{image}");
+            assert!(modem_open(&open), "{image}");
+        }
+        let wsjtx = open_programs("\"wsjtx.exe\",\"1\",\"Console\",\"1\",\"1 K\"\r\n");
+        assert!(!modem_open(&wsjtx));
+        // RFCHAT talks to Data2G, never to a sound card or the radio's
+        // keying: it isn't a radio program of its own.
+        assert!(open_programs("\"RFCHAT.exe\",\"1\",\"Console\",\"1\",\"1 K\"\r\n").is_empty());
     }
 
     #[test]

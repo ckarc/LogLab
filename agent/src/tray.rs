@@ -437,11 +437,18 @@ pub enum Choice {
 
 /// The lab's profiles the tray offers to put back, named for what the
 /// radio is set up for. Locked: only a new build of the Agent changes them.
-pub const SETUPS: [&str; 5] = ["VARA", "FT8", "JS8", "fldigi", "SSTV"];
+pub const SETUPS: [&str; 6] = ["VARA", "FT8", "JS8", "fldigi", "SSTV", "Data2G"];
 
 /// The operator's own setups the tray offers to keep and put back, one
 /// beside each of the lab's.
-pub const MY_SETUPS: [&str; 5] = ["My VARA", "My FT8", "My JS8", "My fldigi", "My SSTV"];
+pub const MY_SETUPS: [&str; 6] = [
+    "My VARA",
+    "My FT8",
+    "My JS8",
+    "My fldigi",
+    "My SSTV",
+    "My Data2G",
+];
 
 /// Every setup the tray's Restore menu offers, in its order, with the name
 /// shown and the name typed: the lab's profiles, then the operator's own.
@@ -817,9 +824,10 @@ mod tests {
     fn types_what_the_menu_chose() {
         assert_eq!(Choice::Keep("My VARA").typed(), "keep My VARA");
         let menu = restore_menu();
-        assert_eq!(menu.len(), 10);
+        assert_eq!(menu.len(), 12);
         assert_eq!(menu[0], ("VARA (lab profile)".to_owned(), "VARA"));
-        assert_eq!(menu[5], ("My VARA".to_owned(), "My VARA"));
+        assert_eq!(menu[5], ("Data2G (lab profile)".to_owned(), "Data2G"));
+        assert_eq!(menu[6], ("My VARA".to_owned(), "My VARA"));
         for name in MY_SETUPS {
             assert!(crate::engine::check_setup_name(name).is_ok(), "{name}");
         }

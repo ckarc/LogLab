@@ -226,6 +226,13 @@ def test_programs_and_models_have_their_own_profiles(
     ]
 
 
+def test_data2g_has_a_profile_of_its_own(client: TestClient, desk: Headers, agent: Headers) -> None:
+    """Data2G (which RFCHAT sends through) gets its own profile, beside VARA's."""
+    data2g = _save(client, desk, _read(client, desk, "Data2G"), ["rf_power"], None)
+    assert data2g.status_code == 201, data2g.text
+    assert [p["program"] for p in _current(client, agent)] == ["Data2G"]
+
+
 def test_going_back_to_an_earlier_version_saves_it_again(
     client: TestClient, desk: Headers, agent: Headers
 ) -> None:
@@ -365,7 +372,7 @@ def test_a_reading_that_is_not_valid_is_refused(
 def test_a_profile_is_for_one_of_the_programs_the_agent_knows(
     client: TestClient, admin: Headers
 ) -> None:
-    """Only VARA, FT8, JS8, fldigi and SSTV have profiles."""
+    """Only VARA, FT8, JS8, fldigi, SSTV and Data2G have profiles."""
     response = client.post(
         "/api/v1/profile-reads", headers=admin, json={"station": "fl-1", "program": "Winlink"}
     )

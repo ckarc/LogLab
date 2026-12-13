@@ -36,7 +36,7 @@ if TYPE_CHECKING:
     from loglab_engine.store.log import Actor
 
 # The programs the Agent puts a profile on for, by the names it uses.
-PROGRAMS: Final = ("VARA", "FT8", "JS8", "fldigi", "SSTV")
+PROGRAMS: Final = ("VARA", "FT8", "JS8", "fldigi", "SSTV", "Data2G")
 
 
 class LabProfileNotFoundError(StoreError):

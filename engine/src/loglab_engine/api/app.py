@@ -406,7 +406,7 @@ class AgentLabStockOut(BaseModel):
     lab_stock: LabStockOut | None
 
 
-Program = Literal["VARA", "FT8", "JS8", "fldigi", "SSTV"]
+Program = Literal["VARA", "FT8", "JS8", "fldigi", "SSTV", "Data2G"]
 
 
 class ProfileReadAskIn(_Strict):
