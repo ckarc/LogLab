@@ -686,6 +686,9 @@ pub struct Server {
     address: SocketAddr,
     stop: Arc<AtomicBool>,
     accepting: Option<JoinHandle<()>>,
+    /// Read only by the FlexRadio's session (Windows).
+    #[cfg_attr(not(any(windows, test)), allow(dead_code))]
+    clients: Arc<AtomicUsize>,
 }
 
 impl Server {
@@ -709,15 +712,26 @@ impl Server {
             .set_nonblocking(true)
             .map_err(|error| format!("can't listen at {address}: {error}"))?;
         let stop = Arc::new(AtomicBool::new(false));
+        let clients = Arc::new(AtomicUsize::new(0));
         let accepting = {
-            let stop = Arc::clone(&stop);
-            thread::spawn(move || accept(&listener, address, &source, &stop))
+            let (stop, clients) = (Arc::clone(&stop), Arc::clone(&clients));
+            thread::spawn(move || accept(&listener, address, &source, &stop, &clients))
         };
         Ok(Self {
             address,
             stop,
             accepting: Some(accepting),
+            clients,
         })
+    }
+
+    /// How many programs are connected now. A program connected to rig
+    /// control is using the radio, whatever its name: RFCHAT, say, which
+    /// keeps its connection while it closes and starts Data2G again.
+    #[cfg(any(windows, test))]
+    #[must_use]
+    pub fn clients(&self) -> usize {
+        self.clients.load(Ordering::SeqCst)
     }
 
     /// Where it is listening.
@@ -741,8 +755,8 @@ fn accept(
     address: SocketAddr,
     source: &Arc<dyn Source>,
     stop: &Arc<AtomicBool>,
+    clients: &Arc<AtomicUsize>,
 ) {
-    let clients = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
         source.watch();
         match listener.accept() {
@@ -757,7 +771,7 @@ fn accept(
                     Err(_) => format!("a program connected ({peer})"),
                 });
                 let (source, stop, clients) =
-                    (Arc::clone(source), Arc::clone(stop), Arc::clone(&clients));
+                    (Arc::clone(source), Arc::clone(stop), Arc::clone(clients));
                 thread::spawn(move || {
                     source.connected(peer, address);
                     let _ = serve(stream, peer, source.as_ref(), &stop);
@@ -1510,6 +1524,28 @@ mod tests {
             .err()
             .unwrap_or_default();
         assert!(error.contains("must listen on this computer"), "{error}");
+    }
+
+    #[test]
+    fn counts_the_programs_connected() {
+        let server = server();
+        let wait_for = |count: usize| {
+            let began = Instant::now();
+            while server.clients() != count && began.elapsed() < Duration::from_secs(5) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            server.clients()
+        };
+        assert_eq!(server.clients(), 0);
+        let first =
+            TcpStream::connect(server.address()).unwrap_or_else(|error| unreachable!("{error}"));
+        let second =
+            TcpStream::connect(server.address()).unwrap_or_else(|error| unreachable!("{error}"));
+        assert_eq!(wait_for(2), 2);
+        drop(first);
+        assert_eq!(wait_for(1), 1);
+        drop(second);
+        assert_eq!(wait_for(0), 0);
     }
 
     #[test]
