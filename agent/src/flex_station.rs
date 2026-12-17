@@ -143,7 +143,8 @@ pub fn run(
     }
 }
 
-/// How long no radio program may be open before the FlexRadio is let go.
+/// How long no radio program may be open, and no program connected to rig
+/// control, before the FlexRadio is let go.
 const LET_GO_AFTER: Duration = Duration::from_secs(20);
 /// How often an armed Agent looks for an open radio program.
 const LOOK_FOR_PROGRAMS: Duration = Duration::from_secs(2);
@@ -151,8 +152,8 @@ const LOOK_FOR_PROGRAMS: Duration = Duration::from_secs(2);
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
 /// Uses this computer's FlexRadio until `flex` or `running` turns false,
-/// the radio is lost, or no radio program has been open for
-/// [`LET_GO_AFTER`], then lets go of it.
+/// the radio is lost, or no radio program has been open (nor any program
+/// connected to rig control) for [`LET_GO_AFTER`], then lets go of it.
 fn session(
     plugged: &Plugged,
     listen: SocketAddr,
@@ -224,7 +225,13 @@ fn session(
             println!("Flex levels: {}", rx.levels.describe());
         }
         lost = !rx.connected();
-        if open.any_open() || on_air.load(Ordering::SeqCst) {
+        // In use while a radio program is open, the radio is on the air,
+        // or a program is connected to rig control: RFCHAT keeps its
+        // connection while it closes and starts Data2G again, and the
+        // FlexRadio was let go under it 20 s after Data2G closed (FL-1,
+        // 2026-12-16, 20:39:48Z Data2G closed, 20:40:08Z let go, RFCHAT
+        // connected since 20:26:08Z).
+        if open.any_open() || on_air.load(Ordering::SeqCst) || server.clients() > 0 {
             in_use = Instant::now();
         }
         idle = in_use.elapsed() >= LET_GO_AFTER;
@@ -277,8 +284,8 @@ fn ended(lost: bool, lost_in_use: bool, idle: bool, flex: &AtomicBool) {
         );
     } else if idle && flex.load(Ordering::SeqCst) {
         crate::print_event(&format!(
-            "FlexRadio: let go, no radio program has been open for {} s; its slice is put \
-             back as it was. Opening a radio program starts it again.",
+            "FlexRadio: let go, no radio program has been open or connected for {} s; its \
+             slice is put back as it was. Opening a radio program starts it again.",
             LET_GO_AFTER.as_secs()
         ));
     } else {
