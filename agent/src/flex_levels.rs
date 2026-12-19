@@ -47,8 +47,13 @@ pub const STEP_EVERY: Duration = Duration::from_secs(1);
 pub const STILL_RISING: f64 = 0.03;
 /// Above this the radio's ALC is limiting (-2.5 dBFS pinned at FL-1).
 pub const ALC_LIMITING_DBFS: f64 = -3.0;
-/// The radio is on the air above this forward power.
-pub const ON_AIR_WATTS: f64 = 1.0;
+/// The radio is on the air above this forward power. It was 1 W, so at
+/// low RF power the Agent never saw itself on the air and never raised
+/// the drive (FL-1, 2026-12-19: RF power 2 W, about 0.3 W out at the
+/// starting drive, and the drive stayed at -10 dBFS). The Agent judges
+/// rising power in watts, as a fraction of the last reading, so any
+/// setting works once the transmission is seen.
+pub const ON_AIR_WATTS: f64 = 0.05;
 /// The most an app's audio is ever made louder: 24 dB.
 const MOST_GAIN_DB: f64 = 24.0;
 /// An app quieter than this is playing nothing: not judged.
@@ -433,9 +438,9 @@ impl MeterIds {
 #[cfg(test)]
 mod tests {
     use super::{
-        LEAST_DRIVE_DB, MOST_DRIVE_DB, MeterIds, RX_LOOK_BACK_S, RX_NOISE_DBFS, RX_TARGET_LEAST_DB,
-        RX_TARGET_MOST_DB, RX_TARGET_STEP_DB, RxLevel, START_DRIVE_DB, Step, TxDrive,
-        VARA_LOOK_BACK_S, VARA_NOISE_DB, WSJTX_NOISE_DB, db, watts,
+        LEAST_DRIVE_DB, MOST_DRIVE_DB, MeterIds, ON_AIR_WATTS, RX_LOOK_BACK_S, RX_NOISE_DBFS,
+        RX_TARGET_LEAST_DB, RX_TARGET_MOST_DB, RX_TARGET_STEP_DB, RxLevel, START_DRIVE_DB, Step,
+        TxDrive, VARA_LOOK_BACK_S, VARA_NOISE_DB, WSJTX_NOISE_DB, db, watts,
     };
     use std::time::Duration;
 
@@ -500,6 +505,27 @@ mod tests {
         assert!((drive.drive_db() - held).abs() < f64::EPSILON);
     }
 
+    /// At RF power 2 W the starting drive gives about 0.3 W: still on the
+    /// air, so the drive climbs until the output stops rising (FL-1,
+    /// 2026-12-19, it never left -10 dBFS).
+    #[test]
+    fn raises_the_drive_at_low_rf_power_too() {
+        let low = |drive_db: f64| {
+            let (watts, alc) = radio(drive_db);
+            (watts * 2.0 / 90.0, alc)
+        };
+        assert!(low(START_DRIVE_DB).0 < 1.0 && low(START_DRIVE_DB).0 > ON_AIR_WATTS);
+        let mut drive = TxDrive::default();
+        for second in 0..20 {
+            drive.app_peak(0.9, at(second));
+            let (watts, alc) = low(drive.drive_db());
+            drive.meters(watts, Some(alc), at(second));
+        }
+        assert!(drive.settled());
+        assert!(drive.drive_db() <= -4.0 && drive.drive_db() >= -6.0);
+        assert!(low(drive.drive_db()).0 > 1.5, "{:?}", low(drive.drive_db()));
+    }
+
     #[test]
     fn backs_off_when_the_alc_limits_and_never_goes_past_its_bounds() {
         let mut drive = TxDrive::default();
@@ -527,7 +553,7 @@ mod tests {
     fn does_nothing_off_the_air_or_with_nothing_playing() {
         let mut drive = TxDrive::default();
         drive.app_peak(0.5, at(0));
-        assert_eq!(drive.meters(0.1, Some(-20.0), at(0)), None);
+        assert_eq!(drive.meters(0.01, Some(-20.0), at(0)), None);
         let mut silent = TxDrive::default();
         assert_eq!(silent.meters(50.0, Some(-20.0), at(0)), None);
         assert!((drive.drive_db() - START_DRIVE_DB).abs() < f64::EPSILON);
