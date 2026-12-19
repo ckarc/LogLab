@@ -2,7 +2,7 @@
 
 | Field          | Value                                                                                  |
 | -------------- | -------------------------------------------------------------------------------------- |
-| **Version**    | 6.1.0                                                                                  |
+| **Version**    | 6.2.0                                                                                  |
 | **Status**     | `STABLE`                                                                               |
 | **Maintainer** | Brian Krenzin, K9KSU                                                                   |
 | **License**    | GNU Affero General Public License v3.0 (AGPL-3.0)                                      |
@@ -494,8 +494,10 @@ log without signing in.*
 - **Language**: Rust. The compiler's guarantees — memory safety, no data races,
   every error handled — are the Agent's first line of review.
 - **Distribution**: a single self-contained executable for each supported
-  platform (Windows, macOS, Linux on x86-64 and ARM). No runtime, interpreter,
-  or separate install required.
+  platform. No runtime, interpreter, or separate install required.
+- **Supported platforms**: Windows only, for now. macOS and Linux (x86-64 and
+  ARM) are left out until the maintainer adds them back; adding one back
+  brings its build and its gate back with it.
 - **`unsafe` code**: forbidden except where a hardware or platform interface
   requires it, and then isolated, documented, and justified in the pull
   request.
@@ -534,7 +536,7 @@ log without signing in.*
 - **Merge gates** — all required, none optional:
   - Engine: strict type check, linting, and tests pass.
   - Agent: builds with no compiler warnings, linting passes, and tests pass on
-    every supported platform.
+    every supported platform (today, Windows only).
   - License check: no third-party dependency with an incompatible license.
 - **Automatic merge**: a pull request merges itself once every required gate
   passes. The gates are the approval; no per-change maintainer approval is
@@ -628,6 +630,7 @@ the constitution is a draft and changes bump the minor version. From 1.0.0 on:
 | 5.0.0   | 2026-10-27 | Widened Principle X: when a program starts using a radio's audio through the Agent, the Agent may put back the setup kept for that radio and that program without asking, once, as the program starts, and only for a radio that already has a setup kept for that program; every restore is shown and recorded. Restoring on an operator's explicit, confirmed request is unchanged. Situation: FieldLab's radios move between computers and between modes (FT8, VARA, SSTV for youth operators), and each move costs about 30 minutes of resetting filters, noise reduction, RF gain and audio levels by hand. Asking for a confirm every time a program starts turns a radio that should simply work into a step operators skip or get wrong, a worse outcome than applying a setup the station already chose for that radio and program. Limiting it to radios with a kept setup still leaves a visitor's radio untouched, the reason the confirm was required. Decided by the maintainer. |
 | 6.0.0   | 2026-10-28 | Widened Principle X with a third exception, auto mode: an operator may turn it on for a station computer, and while it is on the Agent makes, without asking, the changes it would otherwise offer for a yes (settings that stop a job working, and lowering a transmit drive level the radio's meters show is too high). Never while a program has the radio keyed, never by keying the radio itself, only between transmissions a program asked for; off until turned on, per computer; every change shown and recorded. Major, following 5.0.0, because a case where the Agent asked first becomes one where it may act. Situation: at FieldLab's first VARA contact on 2026-10-28 the Agent measured ALC at 70 to 92 percent of its scale, where data modes want little or none; bringing it down meant a confirm after every test transmission, and a youth operator at an unattended position would leave a radio overdriving rather than answer each one, a worse outcome than letting the Agent make a measured, recorded change the station chose to allow. Changes made to a visitor's radio stay recorded against the settings it arrived with, so it can still be put back as found. Decided by the maintainer. |
 | 6.1.0   | 2026-10-29 | Governance changes merge automatically: a pull request that changes this constitution, `CLAUDE.md` / `AGENTS.md`, the CI workflows, or the license allowlist now merges itself once every required gate passes, like any other change, instead of waiting for the maintainer to merge it. Such a change still never removes or weakens a gate, and an amendment still records the maintainer's decision. The maintainer may still stop, revert, or turn off automatic merging of any change. Minor, because a governance rule is removed and no principle changes. Situation: changes by AI coding assistants now arrive from several threads at once, and many of them must touch CI (for example, building and checking a new Agent component on every platform, as the MMSSTV transmit plugin in pull request 159 does). Each one then waited, green, for a manual merge, and a waiting change goes stale as others merge ahead of it, a worse outcome than letting the gates that already approve every other change approve these too. Decided by the maintainer. |
+| 6.2.0   | 2026-12-19 | The Station Agent supports Windows only, for now: macOS and Linux are left out until the maintainer adds them back, and the Agent's merge gate (no warnings, linting, tests) runs on Windows alone. The gate itself is unchanged in what it checks; only the platforms it runs on are fewer. The Engine stays on Linux and its gate is unchanged. Minor, because no principle changes. Situation: every station computer at FieldLab and every club member's radio computer runs Windows, and each Agent change waited on macOS and Linux builds that no station runs, a worse outcome than checking the one platform the Agent is used on. Decided by the maintainer ("stop building anything but windows for right now going forward", 2026-12-19). |
 
 ---
 
