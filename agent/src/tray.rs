@@ -376,6 +376,62 @@ pub fn track_programs(event: &str, programs: &mut Vec<(String, String)>) -> Opti
 /// How a program the Agent couldn't name is called.
 const UNNAMED: &str = "a program";
 
+/// The least time between two balloons about the same program.
+pub const PROGRAM_BALLOON_GAP: std::time::Duration = std::time::Duration::from_secs(30);
+
+/// Keeps program balloons to one per program at a time: RFCHAT opens
+/// three quick connections as Data2G closes (one per tune or mode
+/// command), and each popped "RFCHAT is using the radio" (FL-1, 17:37,
+/// 17:59 and 18:44Z 2026-12-19; brian: "it gave me multiple
+/// notifications").
+#[derive(Debug, Default)]
+pub struct ProgramBalloons {
+    /// When each program last had a balloon.
+    shown: Vec<(String, std::time::Instant)>,
+}
+
+impl ProgramBalloons {
+    /// The balloon for `event`, at `now`, if any, with `programs` already
+    /// brought up to date by [`track_programs`] (`gone` is what it
+    /// returned): a program's first connection says it is using the
+    /// radio, its last one going says it no longer is, and neither again
+    /// within [`PROGRAM_BALLOON_GAP`] of its last balloon.
+    pub fn balloon(
+        &mut self,
+        event: &str,
+        gone: Option<&str>,
+        programs: &[(String, String)],
+        now: std::time::Instant,
+    ) -> Option<String> {
+        let open = |name: &str| programs.iter().filter(|(_, n)| n == name).count();
+        let (name, text) = if let Some(name) = gone {
+            if open(name) > 0 {
+                return None;
+            }
+            (
+                name.to_owned(),
+                format!("{name} is no longer using the radio."),
+            )
+        } else {
+            let text = classify(event).balloon()?;
+            let name = text.strip_suffix(" is using the radio.")?.to_owned();
+            if open(&name) > 1 {
+                return None;
+            }
+            (name, text)
+        };
+        if let Some((_, at)) = self.shown.iter_mut().find(|(n, _)| *n == name) {
+            if now.saturating_duration_since(*at) < PROGRAM_BALLOON_GAP {
+                return None;
+            }
+            *at = now;
+        } else {
+            self.shown.push((name, now));
+        }
+        Some(text)
+    }
+}
+
 /// What the tray's light says when clicked: the radio, then which
 /// programs are using it, or that none is.
 #[must_use]
@@ -826,6 +882,61 @@ mod tests {
             classify("Radio lost: it hasn't answered for 15 s (unplugged).\n-> Plug it in.")
                 .balloon(),
             Some("Radio lost: it hasn't answered for 15 s (unplugged).".to_owned())
+        );
+    }
+
+    /// RFCHAT's three quick connections as Data2G closes pop one balloon,
+    /// and its going a moment later none; later, it says so again.
+    #[test]
+    fn one_balloon_per_program_however_many_connections() {
+        use super::{PROGRAM_BALLOON_GAP, ProgramBalloons, track_programs};
+        let start = std::time::Instant::now();
+        let mut programs = Vec::new();
+        let mut balloons = ProgramBalloons::default();
+        let mut said = Vec::new();
+        let mut step = |event: &str, seconds: u64, programs: &mut Vec<(String, String)>| {
+            let gone = track_programs(event, programs);
+            let now = start + std::time::Duration::from_secs(seconds);
+            if let Some(text) = balloons.balloon(event, gone.as_deref(), programs, now) {
+                said.push(text);
+            }
+        };
+        step(
+            "a program connected (127.0.0.1:1): rfchat.exe",
+            0,
+            &mut programs,
+        );
+        step(
+            "a program connected (127.0.0.1:2): rfchat.exe",
+            0,
+            &mut programs,
+        );
+        step("a program disconnected (127.0.0.1:2)", 1, &mut programs);
+        step(
+            "a program connected (127.0.0.1:3): rfchat.exe",
+            1,
+            &mut programs,
+        );
+        step("a program disconnected (127.0.0.1:3)", 1, &mut programs);
+        step("a program disconnected (127.0.0.1:1)", 2, &mut programs);
+        let later = PROGRAM_BALLOON_GAP.as_secs() + 5;
+        step(
+            "a program connected (127.0.0.1:4): rfchat.exe",
+            later,
+            &mut programs,
+        );
+        step(
+            "a program disconnected (127.0.0.1:4)",
+            later * 2 + 1,
+            &mut programs,
+        );
+        assert_eq!(
+            said,
+            [
+                "rfchat.exe is using the radio.",
+                "rfchat.exe is using the radio.",
+                "rfchat.exe is no longer using the radio.",
+            ]
         );
     }
 
