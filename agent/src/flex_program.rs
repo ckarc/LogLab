@@ -17,7 +17,8 @@
 //!   (3.0 kHz), NB, WNB, NR, ANF and APF off, AGC slow, RIT, XIT and
 //!   squelch off, DAX on the Agent's channel (done by `flex_rx`).
 //! - Transmit: DAX as the audio source (done by `flex_rx`), RF power never
-//!   0, tune power low, PROC, DEXP, VOX and the SB monitor off, TX filter
+//!   0, tune power low, PROC, DEXP, VOX and the SB monitor off (MON is
+//!   left alone, see below), TX filter
 //!   about 100 to 2900 Hz, split off (this slice transmits).
 //!
 //! Names and values come from FlexRadio's API wiki: TCPIP-slice
@@ -26,10 +27,10 @@
 //! `rnnoise`, `nrf`, `lms_anf`, `anft`), TCPIP-filt (`filt <slice> <low>
 //! <high>`) and TCPIP-transmit (`rfpower`, `tunepower`,
 //! `speech_processor_enable`, `compander`, `vox`, `filter_low`,
-//! `filter_high`). The SB monitor's status name `sb_monitor` comes from a
-//! FlexRadio staff answer on their community forum (discussion 6648792);
-//! its set name is not documented, so `sb_monitor` is tried and the
-//! radio's answer is believed. The transmitter reports VOX as `vox_enable`
+//! `filter_high`). The SB monitor (MON) is left alone: the radio reports
+//! it as `sb_monitor` (FlexRadio staff, community forum discussion
+//! 6648792), but refused `transmit set sb_monitor=0` at FL-1, and no set
+//! name is documented. The transmitter reports VOX as `vox_enable`
 //! (seen at FL-1, `flex_rx`) and its filter as `lo` and `hi`
 //! (`flex_settings`). None of these writes had been tried on a real radio
 //! when this was written: each is a request, the radio's status afterward
@@ -143,7 +144,9 @@ const DATA2G_WANTS: &[Want] = &[
     ),
     transmit("compander", "compander", "0", "DEXP"),
     transmit("vox_enable", "vox", "0", "VOX"),
-    transmit("sb_monitor", "sb_monitor", "0", "MON"),
+    // MON: the radio reports `sb_monitor`, but refused `transmit set
+    // sb_monitor=0` (error 5000002D, FL-1 2026-12-19 19:04Z) and no set
+    // name is documented, so it is left alone.
 ];
 
 /// What to send to set a program's setup up, and to put it back.
@@ -451,7 +454,6 @@ mod tests {
                 "slice set 0 squelch=0",
                 "transmit set speech_processor_enable=0",
                 "transmit set compander=0",
-                "transmit set sb_monitor=0",
                 "transmit set rfpower=25",
                 "transmit set tunepower=10",
             ]
@@ -468,7 +470,6 @@ mod tests {
                 "slice set 0 squelch=1",
                 "transmit set speech_processor_enable=1",
                 "transmit set compander=1",
-                "transmit set sb_monitor=1",
                 "transmit set tunepower=50",
             ]
         );
@@ -497,7 +498,6 @@ mod tests {
             ("tunepower", "10"),
             ("speech_processor_enable", "0"),
             ("compander", "0"),
-            ("sb_monitor", "0"),
         ] {
             transmit.insert(key.to_owned(), value.to_owned());
         }

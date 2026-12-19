@@ -426,6 +426,9 @@ pub struct Counts {
     pub sent: AtomicU64,
 }
 
+/// What [`Levels`] holds as its highest ALC when none came.
+const NO_ALC: f64 = -1000.0;
+
 /// The levels `FlexTest` sets itself ([`flex_levels`]), shared by the
 /// threads and shown in the log.
 pub struct Levels {
@@ -435,6 +438,12 @@ pub struct Levels {
     forward_watts: AtomicU64,
     /// The most forward power since the last log line, as `f64` bits.
     most_watts: AtomicU64,
+    /// The highest ALC reading on the air since the last log line, in
+    /// dBFS as `f64` bits; [`NO_ALC`] when none came. Logged so whether
+    /// the radio's ALC compresses a program's signal can be seen, not
+    /// guessed (brian, 2026-12-19: FL-2 heard FL-1 at 3-7 dB, and the log
+    /// had no ALC to say why).
+    most_alc: AtomicU64,
     /// What the transmit drive did, for the log.
     pub steps: Mutex<Vec<Step>>,
     /// Which meters were found.
@@ -449,6 +458,7 @@ impl Levels {
             rx: Mutex::default(),
             forward_watts: AtomicU64::new(0),
             most_watts: AtomicU64::new(0),
+            most_alc: AtomicU64::new(NO_ALC.to_bits()),
             steps: Mutex::default(),
             meters,
             started: Instant::now(),
@@ -505,13 +515,19 @@ impl Levels {
             .lock()
             .map(|mut steps| steps.drain(..).map(|step| format!("{step:?}")).collect())
             .unwrap_or_default();
+        let alc = f64::from_bits(self.most_alc.swap(NO_ALC.to_bits(), Ordering::Relaxed));
+        let alc = if alc > NO_ALC {
+            format!(", ALC on the air peaked {alc:.1} dBFS")
+        } else {
+            String::new()
+        };
         let meters = match (self.meters.forward, self.meters.alc) {
             (Some(_), Some(_)) => "",
             (Some(_), None) => ", no ALC meter found",
             _ => ", no power meter found",
         };
         format!(
-            "{drive}, {rx}, forward {:.1} W (most since last line {:.1} W), steps [{}]{meters}",
+            "{drive}, {rx}, forward {:.1} W (most since last line {:.1} W){alc}, steps [{}]{meters}",
             self.forward_watts(),
             f64::from_bits(self.most_watts.swap(0, Ordering::Relaxed)),
             steps.join(", ")
@@ -532,6 +548,12 @@ impl Levels {
             self.most_watts.store(forward.to_bits(), Ordering::Relaxed);
         }
         let alc = find(self.meters.alc).map(flex_levels::db);
+        if let Some(alc) = alc
+            && forward >= flex_levels::ON_AIR_WATTS
+            && alc > f64::from_bits(self.most_alc.load(Ordering::Relaxed))
+        {
+            self.most_alc.store(alc.to_bits(), Ordering::Relaxed);
+        }
         let step = self
             .tx
             .lock()
@@ -1055,6 +1077,14 @@ fn apply(
             Err(why) => notes.push(format!("FlexRadio {program} setup: {why}")),
         }
     }
+    // Ask for the slice's and transmitter's status again rather than wait
+    // for it: at FL-1 (2026-12-19 19:04Z) PROC and DEXP read still on 1.5 s
+    // after being set, yet off at the next look.
+    for ask in ["sub slice all", "sub tx all"] {
+        if let Err(why) = control.ask(ask) {
+            notes.push(format!("FlexRadio {program} setup: {why}"));
+        }
+    }
     let settle = Instant::now() + SETUP_SETTLE;
     while Instant::now() < settle {
         match control.line() {
@@ -1426,8 +1456,12 @@ mod tests {
             line.contains("forward 0.0 W (most since last line 10.0 W)"),
             "{line}"
         );
+        // The ALC on the air (-6 dBFS at 10 W) is logged; the -60 off the
+        // air isn't.
+        assert!(line.contains("ALC on the air peaked -6.0 dBFS"), "{line}");
         let next = levels.describe();
         assert!(next.contains("(most since last line 0.0 W)"), "{next}");
+        assert!(!next.contains("ALC on the air"), "{next}");
     }
 
     #[test]
@@ -1635,6 +1669,27 @@ mod tests {
             };
             let _ = writeln!(writer, "V1.4.0.0");
             let _ = writeln!(writer, "H12345678");
+            // What the slice and transmitter say now, kept as set.
+            let mut slice = String::from(
+                "in_use=1 client_handle=0x38F7B742 index_letter=A dax=1 mode=USB \
+                 filter_lo=100 filter_hi=2800 agc_mode=med nb=1 nr=0 anf=0 apf=0 rit_on=0 \
+                 xit_on=0 squelch=0 tx=1",
+            );
+            let mut transmit = String::from(
+                "rfpower=0 tunepower=10 dax=1 speech_processor_enable=0 compander=1 \
+                 vox_enable=0 sb_monitor=0 lo=100 hi=2900",
+            );
+            let set = |text: &mut String, changes: &str| {
+                for change in changes.split(' ') {
+                    if let Some((key, _)) = change.split_once('=') {
+                        let kept: Vec<&str> = text
+                            .split(' ')
+                            .filter(|word| !word.starts_with(&format!("{key}=")))
+                            .collect();
+                        *text = format!("{} {change}", kept.join(" "));
+                    }
+                }
+            };
             for line in BufReader::new(stream).lines() {
                 let Ok(line) = line else { break };
                 let Some((seq, command)) = line.strip_prefix('C').and_then(|l| l.split_once('|'))
@@ -1643,20 +1698,18 @@ mod tests {
                 };
                 heard.push(command.to_owned());
                 let mut answer = String::new();
+                if let Some(rest) = command.strip_prefix("slice set 0 ") {
+                    set(&mut slice, rest);
+                } else if let Some(edges) = command.strip_prefix("filt 0 ")
+                    && let Some((lo, hi)) = edges.split_once(' ')
+                {
+                    set(&mut slice, &format!("filter_lo={lo} filter_hi={hi}"));
+                } else if let Some(rest) = command.strip_prefix("transmit set ") {
+                    set(&mut transmit, rest);
+                }
                 let status = match command {
                     "sub client all" => Some(
                         "client 0x38F7B742 connected local_ptt=1 client_id=114C1CFC-0000 program=SmartSDR-Win station=FL-1"
-                            .to_owned(),
-                    ),
-                    "sub slice all" => Some(
-                        "slice 0 in_use=1 client_handle=0x38F7B742 index_letter=A dax=1 \
-                         mode=USB filter_lo=100 filter_hi=2800 agc_mode=med nb=1 nr=0 anf=0 \
-                         apf=0 rit_on=0 xit_on=0 squelch=0 tx=1"
-                            .to_owned(),
-                    ),
-                    "sub tx all" => Some(
-                        "transmit rfpower=0 tunepower=10 dax=1 speech_processor_enable=0 \
-                         compander=1 vox_enable=0 sb_monitor=0 lo=100 hi=2900"
                             .to_owned(),
                     ),
                     "stream create type=dax_rx dax_channel=1" => {
@@ -1667,21 +1720,16 @@ mod tests {
                         answer = "0x84000000".to_owned();
                         None
                     }
-                    _ => command
-                        .strip_prefix("slice set ")
-                        .map(|rest| format!("slice {rest}"))
-                        .or_else(|| {
-                            command.strip_prefix("filt 0 ").and_then(|edges| {
-                                edges.split_once(' ').map(|(lo, hi)| {
-                                    format!("slice 0 filter_lo={lo} filter_hi={hi}")
-                                })
-                            })
-                        })
-                        .or_else(|| {
-                            command
-                                .strip_prefix("transmit set ")
-                                .map(|rest| format!("transmit {rest}"))
-                        }),
+                    _ if command == "sub slice all"
+                        || command.starts_with("slice set")
+                        || command.starts_with("filt") =>
+                    {
+                        Some(format!("slice 0 {slice}"))
+                    }
+                    _ if command == "sub tx all" || command.starts_with("transmit set") => {
+                        Some(format!("transmit {transmit}"))
+                    }
+                    _ => None,
                 };
                 if let Some(status) = status {
                     let _ = writeln!(writer, "S0|{status}");
