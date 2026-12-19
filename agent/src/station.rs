@@ -2841,6 +2841,8 @@ pub fn run(
     kenwood: Option<&str>,
     stated: &crate::sends_as::Stated,
 ) -> Result<(), String> {
+    // First in the log, so it says which build wrote what follows.
+    crate::print_event(&format!("Started: {}.", crate::banner()));
     let running = Arc::new(AtomicBool::new(true));
     let flag = Arc::clone(&running);
     ctrlc::set_handler(move || flag.store(false, Ordering::SeqCst))
