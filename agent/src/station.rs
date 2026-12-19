@@ -2495,10 +2495,10 @@ fn answer_reads(uplink: &Uplink, lab: &LabRadio) {
     }
 }
 
-/// The programs whose settings the Agent sets up, by executable, and the
-/// names they are shown by.
+/// The radio programs the Agent watches for, by executable, and the names
+/// they are shown by: all but RFCHAT have settings the Agent sets up.
 #[cfg(any(windows, test))]
-const SET_UP_PROGRAMS: [(&str, &str); 9] = [
+const SET_UP_PROGRAMS: [(&str, &str); 10] = [
     ("vara.exe", "VARA"),
     ("rms express.exe", "Winlink Express"),
     ("wsjtx.exe", "WSJT-X"),
@@ -2511,6 +2511,12 @@ const SET_UP_PROGRAMS: [(&str, &str); 9] = [
     ("data2g-gui.exe", "Data2G"),
     ("data2g-web.exe", "Data2G"),
     ("data2g-host.exe", "Data2G"),
+    // RFCHAT has no settings the Agent writes, but it uses the radio
+    // through rig control before its Data2G starts and after it closes:
+    // opening it starts the FlexRadio and keeps it until RFCHAT closes,
+    // rather than its rig link finding nothing on 4532 (brian, 2026-12-19:
+    // "bouncing connection status with rfchat").
+    ("rfchat.exe", "RFCHAT"),
 ];
 
 /// How often the Agent looks for a program that has closed.
@@ -3885,9 +3891,11 @@ mod tests {
         }
         let wsjtx = open_programs("\"wsjtx.exe\",\"1\",\"Console\",\"1\",\"1 K\"\r\n");
         assert!(!modem_open(&wsjtx));
-        // RFCHAT talks to Data2G, never to a sound card or the radio's
-        // keying: it isn't a radio program of its own.
-        assert!(open_programs("\"RFCHAT.exe\",\"1\",\"Console\",\"1\",\"1 K\"\r\n").is_empty());
+        // RFCHAT talks to Data2G, never to a sound card: it is watched so
+        // the FlexRadio is held while it is open, but it is no modem.
+        let rfchat = open_programs("\"RFCHAT.exe\",\"1\",\"Console\",\"1\",\"1 K\"\r\n");
+        assert!(rfchat.contains("RFCHAT"));
+        assert!(!modem_open(&rfchat));
     }
 
     #[test]
