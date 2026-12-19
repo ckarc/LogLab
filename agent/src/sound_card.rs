@@ -59,6 +59,53 @@ pub fn card_side(names: &[String], side: &str) -> Option<String> {
 pub fn is_card(name: &str) -> bool {
     [NAME, RX, TX].iter().any(|ours| name.contains(ours))
 }
+
+/// The card's place on the Agent's own USB/IP server.
+pub const BUS_ID: &str = "1-1";
+
+/// The usbip-win2 ports that `usbip.exe port`'s `listing` shows holding a
+/// LabLog Radio from an Agent that is gone: any device imported from
+/// 127.0.0.1 on [`BUS_ID`]. Only the Agent serves USB/IP on this
+/// computer, and each run serves on a new TCP port, so one left plugged
+/// in is a dead Agent's.
+///
+/// When an Agent is stopped without unplugging its card (killed, as an
+/// update does), usbip-win2 keeps its port taken, the next card goes on
+/// the next port, and Windows sees a new device and names it "Line (2-
+/// LabLog Radio)", which programs set to "Line (LabLog Radio)" don't find
+/// (FL-1, 2026-12-19 20:16Z: the card went on port 2 after an update, and
+/// Data2G found no input device). Unplugging these first keeps the card
+/// on the same port and its names the same.
+///
+/// The listing's layout is usbip-win2's `userspace/usbip/port.cpp`: one
+/// `Port NN: device in use at ...` line per device, followed by its
+/// `-> usbip://HOST:TCPPORT/BUSID` line.
+#[must_use]
+pub fn stale_ports(listing: &str) -> Vec<u32> {
+    let mut stale = Vec::new();
+    let mut port = None;
+    for line in listing.lines().map(str::trim) {
+        if let Some(rest) = line.strip_prefix("Port ") {
+            port = rest
+                .split(':')
+                .next()
+                .and_then(|number| number.trim().parse::<u32>().ok());
+        } else if let Some(url) = line.strip_prefix("-> usbip://")
+            && let Some(number) = port
+        {
+            let ours = url.split_once('/').is_some_and(|(host, bus)| {
+                host.rsplit_once(':')
+                    .is_some_and(|(name, _)| name == "127.0.0.1")
+                    && bus.trim() == BUS_ID
+            });
+            if ours && !stale.contains(&number) {
+                stale.push(number);
+            }
+        }
+    }
+    stale
+}
+
 /// Its sample rate.
 pub const RATE: u32 = 48_000;
 /// Its channels, each way.
@@ -600,6 +647,27 @@ mod tests {
     };
     use usbip_audio::uac2::{Uac2Device, Uac2Streams};
     use usbip_audio::{Setup, UsbDevice};
+
+    /// A dead Agent's card on port 1 is found; another computer's device
+    /// and other bus ids aren't (layout: usbip-win2 `port.cpp`).
+    #[test]
+    fn finds_a_dead_agents_card() {
+        let listing = "Imported USB devices\n\
+                       ====================\n\
+                       Port 01: device in use at High Speed(480Mbps)\n\
+                       \x20        unknown vendor : unknown product (1209:0001)\n\
+                       \x20          -> usbip://127.0.0.1:52011/1-1\n\
+                       \x20          -> remote bus/dev: 001/002\n\
+                       \x20          -> serial: \n\
+                       \x20          -> mode: \n\
+                       Port 02: device in use at Full Speed(12Mbps)\n\
+                       \x20        some printer\n\
+                       \x20          -> usbip://10.73.10.20:3240/1-1\n\
+                       Port 03: device in use at High Speed(480Mbps)\n\
+                       \x20          -> usbip://127.0.0.1:3240/2-1\n";
+        assert_eq!(super::stale_ports(listing), [1]);
+        assert!(super::stale_ports("").is_empty());
+    }
 
     #[test]
     fn the_card_says_its_input_is_a_line_not_a_microphone() -> Result<(), String> {

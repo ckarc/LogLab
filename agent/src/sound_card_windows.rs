@@ -32,8 +32,7 @@ const STATUS_EVERY: Duration = Duration::from_mins(1);
 /// Microsoft Learn, "Process Creation Flags": no console window flashes up
 /// when a tray program runs `usbip.exe`.
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-/// The card's place on its USB/IP server.
-const BUS_ID: &str = "1-1";
+use crate::sound_card::BUS_ID;
 
 /// Runs `usbip.exe` with `args`, with no console window; its output.
 fn usbip(exe: &Path, args: &[&str]) -> Result<String, String> {
@@ -75,6 +74,14 @@ impl Card {
         let server = Server::start(0, Arc::new(MonotonicClock::new()))
             .map_err(|error| format!("can't serve {NAME} over USB/IP: {error}"))?;
         server.add(BUS_ID, Arc::new(card));
+        // A card a stopped Agent left plugged in takes its port, and ours
+        // would go on the next one under new Windows names (see
+        // `sound_card::stale_ports`).
+        if let Ok(listing) = usbip(&usbip_exe, &["port"]) {
+            for port in crate::sound_card::stale_ports(&listing) {
+                let _ = usbip(&usbip_exe, &["detach", "--port", &port.to_string()]);
+            }
+        }
         // As usbip-audio's own `usbip_exe::attach`, without a console window.
         let said = usbip(
             &usbip_exe,
