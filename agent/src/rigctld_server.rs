@@ -71,6 +71,14 @@ const FRESH: Duration = Duration::from_millis(150);
 const TICK: Duration = Duration::from_millis(100);
 /// How long after a failed attempt to unkey the radio it is tried again.
 const UNKEY_RETRY: Duration = Duration::from_secs(1);
+/// While unkeying keeps failing, the person at the computer is told again
+/// only every this many tries (about every half minute), not every time.
+const STUCK_RETELL: u32 = 8;
+/// How long the reason the radio refused to transmit is kept for programs
+/// that ask: long enough for one that checks a moment after keying (RFCHAT
+/// asks 1.2 s after Data2G keys), short enough that an old refusal is never
+/// taken for the reason of a new failure.
+pub const REFUSAL_KEPT: Duration = Duration::from_secs(15);
 
 /// Hamlib's result codes the server gives.
 const RPRT_OK: i32 = 0;
@@ -129,6 +137,14 @@ pub trait Source: Send + Sync {
     fn transmit(&self, program: SocketAddr, on: bool) -> Result<(), String> {
         let _ = (program, on);
         Err("transmitting isn't allowed here".to_owned())
+    }
+
+    /// Why the radio last refused to transmit, if it did within
+    /// [`REFUSAL_KEPT`] and hasn't transmitted since: for a program that
+    /// asks (`\get_tx_refusal`, a LabLog addition to the protocol), so it
+    /// can tell its operator why instead of guessing.
+    fn tx_refusal(&self) -> Option<String> {
+        None
     }
 
     /// `program` has connected to the server listening at `server`, and
@@ -212,6 +228,8 @@ struct Keyed {
     unkey_at: Instant,
     /// An attempt to unkey it failed: it may still be transmitting.
     stuck: bool,
+    /// How many attempts to unkey it have failed in a row.
+    tries: u32,
     /// The highest each transmit meter read while keyed, if the radio's
     /// meters can be read.
     peak: Option<TxMeters>,
@@ -303,6 +321,7 @@ fn key(
                 since,
                 unkey_at: since + limit,
                 stuck: false,
+                tries: 0,
                 peak: None,
                 next_meters: since + METER_EVERY,
             });
@@ -321,6 +340,7 @@ fn key(
                     since,
                     unkey_at: Instant::now() + UNKEY_RETRY,
                     stuck: true,
+                    tries: 1,
                     peak: None,
                     next_meters: since + METER_EVERY,
                 });
@@ -353,6 +373,7 @@ fn unkey(
         }
         Err(error) => {
             now.stuck = true;
+            now.tries = now.tries.saturating_add(1);
             now.unkey_at = Instant::now() + UNKEY_RETRY;
             let error = error.to_string();
             let note = format!("{why}: unkeying failed ({error}){}", stuck_hint(&error));
@@ -391,6 +412,8 @@ pub struct Shared {
     on_air: Arc<AtomicBool>,
     /// The meters' peaks during the last transmission that had any.
     last_peak: Mutex<Option<TxMeters>>,
+    /// Why the radio last refused to transmit, and when.
+    refusal: Mutex<Option<(Instant, String)>>,
 }
 
 impl Shared {
@@ -404,6 +427,7 @@ impl Shared {
             limit,
             on_air: Arc::new(AtomicBool::new(false)),
             last_peak: Mutex::new(None),
+            refusal: Mutex::new(None),
         }
     }
 
@@ -611,15 +635,32 @@ impl Source for Shared {
 
     fn transmit(&self, program: SocketAddr, on: bool) -> Result<(), String> {
         let limit = self.limit;
-        self.keying(|radio, keyed| {
-            if on {
-                key(radio, keyed, program, limit)
-            } else {
-                let (done, note) = unkey(radio, keyed, "asked to stop transmitting");
-                (done, Some(note))
-            }
-        })
-        .unwrap_or_else(|| Err("transmitting isn't allowed here".to_owned()))
+        let done = self
+            .keying(|radio, keyed| {
+                if on {
+                    key(radio, keyed, program, limit)
+                } else {
+                    let (done, note) = unkey(radio, keyed, "asked to stop transmitting");
+                    (done, Some(note))
+                }
+            })
+            .unwrap_or_else(|| Err("transmitting isn't allowed here".to_owned()));
+        if on && let Ok(mut refusal) = self.refusal.lock() {
+            *refusal = done
+                .as_ref()
+                .err()
+                .map(|why| (Instant::now(), why.replace('\n', " ")));
+        }
+        done
+    }
+
+    fn tx_refusal(&self) -> Option<String> {
+        self.refusal
+            .lock()
+            .ok()?
+            .as_ref()
+            .filter(|(at, _)| at.elapsed() <= REFUSAL_KEPT)
+            .map(|(_, why)| why.clone())
     }
 
     fn gone(&self, program: SocketAddr) {
@@ -649,7 +690,11 @@ impl Source for Shared {
                          a longer --tx-limit.",
                     );
                 }
-                ((), Some(note))
+                // A retry that fails again says so only now and then: the
+                // first failure already did, and success always does.
+                let tries = keyed.as_ref().map_or(0, |now| now.tries);
+                let quiet = done.is_err() && tries > 1 && tries % STUCK_RETELL != 0;
+                ((), (!quiet).then_some(note))
             }
             // While keyed, the meters are read every so often and their
             // peaks kept, to say after the transmission.
@@ -858,6 +903,8 @@ enum Get {
     CheckVfo,
     DumpState,
     DumpCaps,
+    /// LabLog's addition: why the radio last refused to transmit.
+    TxRefusal,
 }
 
 impl Get {
@@ -873,6 +920,7 @@ impl Get {
             Self::CheckVfo => "chk_vfo",
             Self::DumpState => "dump_state",
             Self::DumpCaps => "dump_caps",
+            Self::TxRefusal => "get_tx_refusal",
         }
     }
 }
@@ -900,6 +948,7 @@ pub fn respond(line: &str, program: SocketAddr, source: &dyn Source) -> Reply {
         "\\chk_vfo" => Get::CheckVfo,
         "\\dump_state" => Get::DumpState,
         "1" | "\\dump_caps" => Get::DumpCaps,
+        "\\get_tx_refusal" => Get::TxRefusal,
         "T" | "\\set_ptt" => return Reply::Text(ptt(word, command, extended, program, source)),
         _ if source.can_tune() && tuning_command(word) => {
             return Reply::Text(tune(word, command, extended, source));
@@ -1050,6 +1099,10 @@ fn answer(get: Get, extended: bool, source: &dyn Source) -> String {
             .map(|line| ("", line))
             .collect()),
         Get::DumpCaps => Ok(dump_caps(&source.identity())),
+        Get::TxRefusal => Ok(vec![(
+            "Refusal",
+            source.tx_refusal().unwrap_or_else(|| "none".to_owned()),
+        )]),
         _ => source
             .reading()
             .map(|reading| reading_values(get, &reading)),
@@ -2013,8 +2066,51 @@ mod tests {
             on_bench(&bench, |bench| (bench.keyed, bench.unkeyed)),
             (1, 1)
         );
+        // A program that asks is told why (RFCHAT, so it can say so instead
+        // of restarting Data2G).
+        assert_eq!(
+            as_program(&radio, PROGRAM, "\\get_tx_refusal"),
+            "no answer\n"
+        );
+        assert_eq!(
+            as_program(&radio, PROGRAM, "+\\get_tx_refusal"),
+            "get_tx_refusal:\nRefusal: no answer\nRPRT 0\n"
+        );
         on_bench(&bench, |bench| bench.fault = Fault::None);
         assert_eq!(as_program(&radio, PROGRAM, "T 1"), "RPRT 0\n", "not stuck");
+        // Once it transmits, there is no refusal to tell.
+        assert_eq!(as_program(&radio, PROGRAM, "\\get_tx_refusal"), "none\n");
+    }
+
+    #[test]
+    fn a_retry_to_unkey_that_fails_again_is_not_said_every_time() {
+        let (radio, bench, heard) = keyable(MINUTE);
+        assert_eq!(as_program(&radio, PROGRAM, "T 1"), "RPRT 0\n");
+        on_bench(&bench, |bench| bench.fault = Fault::Unkey);
+        assert_eq!(as_program(&radio, PROGRAM, "T 0"), "RPRT -6\n");
+        let first: Vec<String> = heard.try_iter().collect();
+        assert!(
+            first.iter().any(|note| note.contains("unkeying failed")),
+            "{first:?}"
+        );
+        for _ in 0..2 {
+            std::thread::sleep(super::UNKEY_RETRY + Duration::from_millis(50));
+            radio.watch();
+        }
+        assert_eq!(
+            on_bench(&bench, |bench| bench.unkeyed),
+            3,
+            "it keeps trying"
+        );
+        assert_eq!(heard.try_iter().count(), 0, "but quietly");
+        on_bench(&bench, |bench| bench.fault = Fault::None);
+        std::thread::sleep(super::UNKEY_RETRY + Duration::from_millis(50));
+        radio.watch();
+        let last: Vec<String> = heard.try_iter().collect();
+        assert!(
+            last.iter().any(|note| note.contains("unkeyed after")),
+            "success is always said: {last:?}"
+        );
     }
 
     #[test]

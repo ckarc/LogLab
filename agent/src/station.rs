@@ -2285,6 +2285,10 @@ impl Source for Programs {
         self.lab.shared.transmit(program, on)
     }
 
+    fn tx_refusal(&self) -> Option<String> {
+        self.lab.shared.tx_refusal()
+    }
+
     fn connected(&self, program: SocketAddr, server: SocketAddr) {
         let (pid, exe) = match (self.identify)(program, server) {
             Ok(found) => found,
