@@ -96,6 +96,9 @@ pub enum Ask {
     Whole,
     /// Whether the radio is still there.
     Ping,
+    /// Status lines about the GUI clients (SmartSDR, Maestro), and which
+    /// multiFLEX station holds TX.
+    Clients,
     /// Where on this computer to send its meter readings (UDP).
     MeterPort(u16),
     /// Status lines describing its meters, and their readings (over UDP).
@@ -112,6 +115,7 @@ impl Ask {
             Self::Transmitter => "sub tx all".to_owned(),
             Self::Whole => "sub radio all".to_owned(),
             Self::Ping => "ping".to_owned(),
+            Self::Clients => "sub client all".to_owned(),
             Self::MeterPort(port) => format!("client udpport {port}"),
             Self::Meters => "sub meter all".to_owned(),
         }
@@ -184,6 +188,10 @@ pub fn refusal(code: u32) -> String {
         0x5000_002F | 0x5000_0030 | 0x5000_0032 => "the radio has no such mode".to_owned(),
         0x5000_0033 => "a value is out of range".to_owned(),
         0x5000_003D => "this radio cannot transmit".to_owned(),
+        // SL_NOT_READY_TO_TRANSMIT and SL_NO_TRANSMITTER in the wiki's
+        // "Known API Responses".
+        0x5000_0042 => "the radio is not ready to transmit (error 50000042)".to_owned(),
+        0x5000_0043 => "the radio gave this station no transmitter (error 50000043)".to_owned(),
         other => format!("error {other:08X}"),
     }
 }
@@ -348,6 +356,37 @@ pub struct Board {
     meters_seen: BTreeSet<u16>,
     /// The transmitter's `key=value`s, for its settings.
     transmit: BTreeMap<String, String>,
+    /// The interlock's other `key=value`s (`reason`, `tx_allowed`...), for
+    /// saying why the radio won't transmit.
+    interlock_said: BTreeMap<String, String>,
+    /// The GUI clients (SmartSDR, Maestro) the radio lists, by handle, once
+    /// asked (`sub client all`).
+    clients: BTreeMap<u32, Station>,
+}
+
+/// One GUI client the radio lists: which program, on which station, and
+/// whether it holds TX (`local_ptt=1`: in multiFLEX, the one station that
+/// may transmit).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Station {
+    client_id: String,
+    program: Option<String>,
+    name: Option<String>,
+    holds_tx: bool,
+}
+
+/// The most GUI clients the Agent keeps track of.
+const MAX_CLIENTS: usize = 16;
+
+/// Whether an interlock state means the radio is not on the air: it is
+/// receiving, ready, not ready, or it stopped a transmission or refused
+/// one (`TX_FAULT`, `TIMEOUT`). Anything else, or nothing, may be on the
+/// air.
+fn off_air(state: Option<&str>) -> bool {
+    matches!(
+        state,
+        Some("READY" | "RECEIVE" | "NOT_READY" | "TX_FAULT" | "TIMEOUT")
+    )
 }
 
 impl Board {
@@ -378,8 +417,20 @@ impl Board {
                 self.take_meters(status.get("meter ".len()..).unwrap_or_default());
                 Ok(())
             }
+            Some("client") => {
+                self.take_client(status);
+                Ok(())
+            }
             Some("interlock") => {
                 for (key, value) in pairs(status) {
+                    if key != "state" {
+                        // An empty value (`reason=`) clears what it said before.
+                        if value.is_empty() {
+                            self.interlock_said.remove(key);
+                        } else {
+                            keep(&mut self.interlock_said, key, value);
+                        }
+                    }
                     if key == "state"
                         && value.len() <= 24
                         && value.bytes().all(|b| b.is_ascii_uppercase() || b == b'_')
@@ -393,6 +444,107 @@ impl Board {
             }
             _ => Ok(()),
         }
+    }
+
+    /// Take in one `client` line: `client 0x38F7B742 connected local_ptt=1
+    /// client_id=... program=SmartSDR-Win station=FL-1`, or `client
+    /// 0x38F7B742 disconnected`. Non-GUI connections, like the Agent's, have
+    /// no `client_id` and are not kept.
+    fn take_client(&mut self, status: &str) {
+        let mut words = status.split(' ').skip(1);
+        let Some(handle) = words.next().and_then(crate::flex_find::handle) else {
+            return;
+        };
+        match words.next() {
+            Some("disconnected") => {
+                self.clients.remove(&handle);
+            }
+            Some("connected") => {
+                let mut values = BTreeMap::new();
+                for (key, value) in pairs(status) {
+                    keep(&mut values, key, value);
+                }
+                let Some(client_id) = values.remove("client_id") else {
+                    return;
+                };
+                if !self.clients.contains_key(&handle) && self.clients.len() >= MAX_CLIENTS {
+                    return;
+                }
+                let holds_tx = values.get("local_ptt").map(String::as_str) == Some("1");
+                // One station holds TX at a time: the radio says so for the
+                // new one, not always for the one that lost it.
+                if holds_tx {
+                    for other in self.clients.values_mut() {
+                        other.holds_tx = false;
+                    }
+                }
+                self.clients.insert(
+                    handle,
+                    Station {
+                        client_id,
+                        program: values.remove("program"),
+                        name: values.remove("station"),
+                        holds_tx,
+                    },
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Why the radio may have refused to transmit, from what it last said:
+    /// TX Inhibit, the interlock's own reason, and which multiFLEX station
+    /// holds TX. `ours` is the client ID of the SmartSDR this connection is
+    /// bound to, if it is bound. When the radio said nothing that explains
+    /// it, what to check in SmartSDR.
+    #[must_use]
+    pub fn why_no_transmit(&self, ours: Option<&str>) -> String {
+        let mut why = Vec::new();
+        if self.transmit.get("inhibit").map(String::as_str) == Some("1") {
+            why.push("TX Inhibit is on in SmartSDR".to_owned());
+        }
+        if self.interlock_said.get("tx_allowed").map(String::as_str) == Some("0") {
+            why.push("the radio says transmitting isn't allowed now".to_owned());
+        }
+        if let Some(reason) = self.interlock_said.get("reason") {
+            why.push(format!("the interlock's reason is {reason}"));
+        }
+        let name = |station: &Station| {
+            format!(
+                "{} on {}",
+                station.program.as_deref().unwrap_or("a SmartSDR"),
+                station.name.as_deref().map_or_else(
+                    || "another station".to_owned(),
+                    |name| format!("station {name}")
+                )
+            )
+        };
+        match self.clients.values().find(|station| station.holds_tx) {
+            Some(holder) if ours.is_some_and(|ours| holder.client_id != ours) => {
+                let mine = self
+                    .clients
+                    .values()
+                    .find(|station| Some(station.client_id.as_str()) == ours)
+                    .map_or_else(|| "this computer's SmartSDR".to_owned(), name);
+                why.push(format!(
+                    "TX belongs to {} (multiFLEX), not to {mine}: take TX for this station in SmartSDR",
+                    name(holder)
+                ));
+            }
+            None if self.clients.len() > 1 => {
+                why.push(
+                    "no multiFLEX station holds TX: give TX to this station in SmartSDR".to_owned(),
+                );
+            }
+            _ => {}
+        }
+        if why.is_empty() {
+            return "the radio gave no reason; in SmartSDR check which station holds TX \
+                    (multiFLEX or SmartLink), TX Inhibit, and the interlock and amplifier \
+                    inputs (ACC and RCA TX REQ)"
+                .to_owned();
+        }
+        why.join("; ")
     }
 
     fn take_slice(&mut self, index: u8, rest: &str) -> Result<(), RadioError> {
@@ -646,6 +798,8 @@ pub struct FlexRadio {
     definition: crate::rigdef::Definition,
     /// Bound to SmartSDR's client ([`FlexRadio::bind_to`]).
     bound: bool,
+    /// The client ID it is bound to.
+    bound_id: Option<String>,
     /// When the slices' status was last asked for, once bound.
     slices_asked: Instant,
 }
@@ -688,6 +842,7 @@ impl FlexRadio {
             swr: None,
             definition: flex_settings::definition("FlexRadio"),
             bound: false,
+            bound_id: None,
             slices_asked: now,
         };
         let info = radio.send(Ask::Info)?;
@@ -760,13 +915,18 @@ impl FlexRadio {
         self.command(&format!("client bind client_id={client_id}"))?;
         self.board.only = Some(slice);
         self.bound = true;
+        self.bound_id = Some(client_id.to_owned());
         // Bound, the slices' and transmitter's values are SmartSDR's: hear
         // them again. At FL-1 (FLEX-8400, 4.3.19, 2026-11-28) slice status
         // stopped coming to a connection after it bound, so a frequency
         // read went stale until the subscription was made again.
         self.command(&Ask::Slices.command())?;
         self.slices_asked = Instant::now();
-        self.command(&Ask::Transmitter.command())
+        self.command(&Ask::Transmitter.command())?;
+        // Which multiFLEX station holds TX, to say why the radio refuses to
+        // transmit; without it the Agent says what to check instead.
+        let _ = self.command(&Ask::Clients.command());
+        Ok(())
     }
 
     /// Send one question; return its number.
@@ -993,20 +1153,39 @@ impl Keyable for FlexRadio {
             self.meters_asked = true;
             let _ = self.ask_for_meters();
         }
-        self.order(&Order::Transmit(on))?;
+        let ours = self.bound_id.clone();
+        let sent = self.order(&Order::Transmit(on));
+        if on {
+            // Refused: say why, from what the radio last said.
+            if let Err(error) = sent {
+                return Err(RadioError(format!(
+                    "{error}; {}",
+                    self.board.why_no_transmit(ours.as_deref())
+                )));
+            }
+        }
         let deadline = Instant::now() + KEY_WAIT;
         loop {
-            match self.board.interlock.as_deref() {
+            let state = self.board.interlock.as_deref();
+            match state {
                 Some("TRANSMITTING") if on => return Ok(()),
-                Some("READY" | "RECEIVE" | "NOT_READY") if !on => return Ok(()),
+                // Unkeying is done once the interlock says the radio is off
+                // the air, whatever it answered `xmit 0`: a radio that
+                // refused to key (TX_FAULT) has nothing to unkey, and asking
+                // again would never change that (FL-1, 2026-12-19).
+                _ if !on && off_air(state) => return Ok(()),
                 Some(state @ ("TX_FAULT" | "TIMEOUT")) if on => {
                     return Err(RadioError(format!(
-                        "the FlexRadio would not transmit: its interlock says {state}"
+                        "the FlexRadio would not transmit: its interlock says {state}; {}",
+                        self.board.why_no_transmit(ours.as_deref())
                     )));
                 }
                 _ => {}
             }
             if Instant::now() > deadline {
+                if let Err(error) = sent {
+                    return Err(error);
+                }
                 return Err(RadioError(format!(
                     "sent xmit {}, but the FlexRadio's interlock still says {}",
                     u8::from(on),
@@ -1409,6 +1588,7 @@ mod tests {
                 "client bind client_id=114C1CFC-0000",
                 "sub slice all",
                 "sub tx all",
+                "sub client all",
                 "slice tune 1 7.075000",
                 "sub slice all"
             ]
@@ -1777,6 +1957,132 @@ mod tests {
         );
         // The radio is still as it was.
         assert_eq!(radio.read().map(|r| r.frequency_hz), Ok(14_074_000));
+    }
+
+    #[test]
+    fn says_why_the_radio_wont_transmit() {
+        let mut board = Board::default();
+        let nothing = board.why_no_transmit(None);
+        assert!(nothing.contains("gave no reason"), "{nothing}");
+        assert!(nothing.contains("which station holds TX"), "{nothing}");
+        // FL-1's SmartSDR, and another computer's over SmartLink holding TX.
+        for line in [
+            "client 0x38F7B742 connected local_ptt=1 client_id=114C1CFC-0000 \
+             program=SmartSDR-Win station=FL-1",
+            "client 0x11111111 connected local_ptt=1 client_id=AAAA-1111 \
+             program=SmartSDR-Win station=WORK-PC",
+            // The Agent's own connection has no client ID: not a station.
+            "client 0x2A3B4C5D connected",
+        ] {
+            assert_eq!(board.take(line), Ok(()));
+        }
+        let owner = board.why_no_transmit(Some("114C1CFC-0000"));
+        assert!(
+            owner.contains("TX belongs to SmartSDR-Win on station WORK-PC"),
+            "{owner}"
+        );
+        assert!(
+            owner.contains("not to SmartSDR-Win on station FL-1"),
+            "{owner}"
+        );
+        // Holding TX itself, the station needs no word about it.
+        assert!(
+            board
+                .why_no_transmit(Some("AAAA-1111"))
+                .contains("gave no reason")
+        );
+        // TX Inhibit and the interlock's own words.
+        assert_eq!(board.take("transmit inhibit=1"), Ok(()));
+        assert_eq!(
+            board.take("interlock state=TX_FAULT tx_allowed=0 reason=AMP:LINEAR source="),
+            Ok(())
+        );
+        let all = board.why_no_transmit(Some("AAAA-1111"));
+        assert!(all.contains("TX Inhibit is on"), "{all}");
+        assert!(all.contains("isn't allowed now"), "{all}");
+        assert!(all.contains("reason is AMP:LINEAR"), "{all}");
+        // An empty reason clears it; the other station leaving clears TX.
+        assert_eq!(
+            board.take("interlock state=READY reason= tx_allowed=1"),
+            Ok(())
+        );
+        assert_eq!(board.take("transmit inhibit=0"), Ok(()));
+        assert_eq!(board.take("client 0x11111111 disconnected"), Ok(()));
+        assert!(
+            board
+                .why_no_transmit(Some("114C1CFC-0000"))
+                .contains("gave no reason")
+        );
+    }
+
+    /// A radio like FL-1's on 2026-12-19: it refuses `xmit 1` with
+    /// `SL_NO_TRANSMITTER`, its interlock goes to `TX_FAULT` and stays there,
+    /// and it refuses `xmit 0` too.
+    fn refusing_radio() -> Option<(String, thread::JoinHandle<Vec<String>>)> {
+        let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+        let address = listener.local_addr().ok()?.to_string();
+        let handle = thread::spawn(move || {
+            let mut seen = Vec::new();
+            let Ok((stream, _)) = listener.accept() else {
+                return seen;
+            };
+            let Ok(mut out) = stream.try_clone() else {
+                return seen;
+            };
+            let _ = out.write_all(b"V1.4.0.0\nH2A3B4C5D\n");
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                let (seq, command) = line
+                    .trim_start_matches('C')
+                    .split_once('|')
+                    .unwrap_or_default();
+                let reply = match command {
+                    "info" => format!("R{seq}|0|model=\"FLEX-8400\"\n"),
+                    "sub slice all" => format!(
+                        "S2A3B4C5D|slice 0 in_use=1 RF_frequency=28.150000 mode=DIGU \
+                         index_letter=A tx=1 active=1\nR{seq}|0|\n"
+                    ),
+                    "sub tx all" => format!(
+                        "S2A3B4C5D|transmit inhibit=0\n\
+                         S2A3B4C5D|interlock state=READY reason= source=\nR{seq}|0|\n"
+                    ),
+                    "xmit 1" => format!(
+                        "S2A3B4C5D|interlock state=TX_FAULT reason= source=SW\nR{seq}|50000043|\n"
+                    ),
+                    "xmit 0" => format!("R{seq}|50000043|\n"),
+                    _ => format!("R{seq}|0|\n"),
+                };
+                seen.push(command.to_owned());
+                let _ = out.write_all(reply.as_bytes());
+            }
+            seen
+        });
+        Some((address, handle))
+    }
+
+    #[test]
+    fn a_refusal_says_why_and_needs_no_unkeying_loop() {
+        let Some((address, handle)) = refusing_radio() else {
+            return;
+        };
+        let Ok(mut radio) = FlexRadio::open(&address) else {
+            unreachable!("the stand-in radio opens")
+        };
+        let refused = radio.transmit(true).map_err(|error| error.0);
+        let Err(why) = refused else {
+            unreachable!("it refuses to key")
+        };
+        assert!(why.contains("no transmitter (error 50000043)"), "{why}");
+        assert!(why.contains("which station holds TX"), "{why}");
+        assert_eq!(radio.read().map(|r| r.ptt), Ok(Some(false)));
+        // Its interlock says TX_FAULT, which is not on the air: unkeying is
+        // done at once, though the radio refused `xmit 0` too.
+        let started = Instant::now();
+        assert_eq!(radio.transmit(false), Ok(()));
+        assert!(started.elapsed() < super::KEY_WAIT, "no waiting for READY");
+        drop(radio);
+        let seen = handle.join().unwrap_or_default();
+        assert_eq!(seen[seen.len() - 2..], ["xmit 1", "xmit 0"]);
     }
 
     #[test]

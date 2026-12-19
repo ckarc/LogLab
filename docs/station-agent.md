@@ -346,7 +346,22 @@ How it behaves:
     1 to 600), the Agent unkeys the radio and says why.
   - **If unkeying fails,** the Agent says the radio may still be
     transmitting, refuses every request to transmit, and tries again every
-    second until it is unkeyed. Stopping the Agent unkeys too.
+    second until it is unkeyed. It says so again only about every half
+    minute, not on every try, and always says when it has unkeyed.
+    Stopping the Agent unkeys too.
+  - **A FlexRadio that refuses to key** has nothing to unkey: once its
+    transmit interlock says it is off the air (`TX_FAULT` after a refusal
+    counts), unkeying is done, even if the radio refused `xmit 0` as well.
+    The refusal says why, from what the radio last reported: which
+    multiFLEX station holds TX (such as SmartSDR on another computer over
+    SmartLink), TX Inhibit, and the interlock's own reason; when it reported
+    none of these, what to check in SmartSDR. Error 50000043 is the radio's
+    "no transmitter" for this station.
+  - **Programs can ask why.** `\get_tx_refusal` (a LabLog addition; plain
+    Hamlib programs never send it) answers why the radio last refused to
+    transmit, within the last two minutes, or `none`. RFCHAT asks it when
+    Data2G didn't key the radio, so it can show the reason instead of
+    restarting Data2G.
   - **Never on its own.** The Agent keys a radio only when a program asks:
     never on a timer, as a retry, or after a reconnect.
   - It also refuses to key a radio that can't say whether it is

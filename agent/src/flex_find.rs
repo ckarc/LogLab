@@ -121,7 +121,7 @@ fn plain(text: &str) -> bool {
 }
 
 /// A client handle as the radio writes it, `0x38F7B742`.
-fn handle(text: &str) -> Option<u32> {
+pub(crate) fn handle(text: &str) -> Option<u32> {
     u32::from_str_radix(text.strip_prefix("0x")?, 16).ok()
 }
 
