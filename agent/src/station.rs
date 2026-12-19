@@ -2541,6 +2541,11 @@ impl ProgramsOpen {
         modem_open(&self.open)
     }
 
+    /// Whether the program shown as `name` was open when last looked.
+    pub(crate) fn is_open(&self, name: &str) -> bool {
+        self.open.contains(name)
+    }
+
     /// Whether any of the programs was open when last looked.
     pub(crate) fn any_open(&self) -> bool {
         !self.open.is_empty()

@@ -56,6 +56,8 @@ mod flex_pretend;
 #[cfg(any(windows, test))]
 mod flex_levels;
 #[cfg(any(windows, test))]
+mod flex_program;
+#[cfg(any(windows, test))]
 mod flex_rx;
 mod flex_settings;
 #[cfg(windows)]
