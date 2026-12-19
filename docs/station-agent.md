@@ -359,7 +359,7 @@ How it behaves:
     "no transmitter" for this station.
   - **Programs can ask why.** `\get_tx_refusal` (a LabLog addition; plain
     Hamlib programs never send it) answers why the radio last refused to
-    transmit, within the last two minutes, or `none`. RFCHAT asks it when
+    transmit, within the last 15 seconds, or `none`. RFCHAT asks it when
     Data2G didn't key the radio, so it can show the reason instead of
     restarting Data2G.
   - **Never on its own.** The Agent keys a radio only when a program asks:

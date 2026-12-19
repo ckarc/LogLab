@@ -75,8 +75,10 @@ const UNKEY_RETRY: Duration = Duration::from_secs(1);
 /// only every this many tries (about every half minute), not every time.
 const STUCK_RETELL: u32 = 8;
 /// How long the reason the radio refused to transmit is kept for programs
-/// that ask.
-pub const REFUSAL_KEPT: Duration = Duration::from_mins(2);
+/// that ask: long enough for one that checks a moment after keying (RFCHAT
+/// asks 1.2 s after Data2G keys), short enough that an old refusal is never
+/// taken for the reason of a new failure.
+pub const REFUSAL_KEPT: Duration = Duration::from_secs(15);
 
 /// Hamlib's result codes the server gives.
 const RPRT_OK: i32 = 0;
