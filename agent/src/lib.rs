@@ -137,8 +137,10 @@ use pretend::PretendRadio;
 use rig::{Radio, Reading};
 use wsjtx::Listener;
 
-/// The Agent's version, from `Cargo.toml`.
-const VERSION: &str = env!("CARGO_PKG_VERSION");
+/// The Agent's version, stamped by `build.rs`: `Cargo.toml`'s major and minor,
+/// the build number, then the commit and its date, as `0.2.290 (bce7446,
+/// 2026-12-19)`.
+pub const VERSION: &str = env!("LABLOG_VERSION");
 /// How often the radio is read.
 const POLL: Duration = Duration::from_millis(250);
 /// How often the Engine hears from the Agent when nothing changes.
@@ -351,8 +353,8 @@ fn parse_radio_agent(args: &[String]) -> Result<Command, String> {
         // Double-clicked: set it to start at each sign-in, and start it.
         None => Ok(Command::Startup("on".to_owned(), Vec::new())),
         Some(
-            "help" | "--help" | "-h" | "--version" | "station" | "tray" | "startup"
-            | "check-writes" | "audio-devices" | "check-rig" | "read" | "flex",
+            "help" | "--help" | "-h" | "--version" | "version" | "-V" | "station" | "tray"
+            | "startup" | "check-writes" | "audio-devices" | "check-rig" | "read" | "flex",
         ) => parse(args).map(|command| match command {
             Command::Station {
                 port,
@@ -465,6 +467,8 @@ enum HamlibChoice {
 #[derive(Debug, PartialEq, Eq)]
 enum Command {
     Help,
+    /// Print the version alone, for a script or a person checking a build.
+    Version,
     Read(RadioChoice),
     CheckRig(Vec<String>),
     CivDemo,
@@ -592,8 +596,11 @@ fn parse(args: &[String]) -> Result<Command, String> {
     let Some((verb, rest)) = args.split_first() else {
         return Ok(Command::Help);
     };
-    if matches!(verb.as_str(), "help" | "--help" | "-h" | "--version") {
+    if matches!(verb.as_str(), "help" | "--help" | "-h") {
         return Ok(Command::Help);
+    }
+    if matches!(verb.as_str(), "--version" | "version" | "-V") {
+        return Ok(Command::Version);
     }
     if verb == "flex" {
         return flex_command(rest);
@@ -1649,6 +1656,10 @@ pub fn start(program: &'static product::Product) -> ExitCode {
             println!("{}\n\n{usage}", banner());
             Ok(())
         }
+        Ok(Command::Version) => {
+            println!("{}", banner());
+            Ok(())
+        }
         Ok(Command::Read(choice)) => read_once(&choice),
         Ok(Command::CheckRig(paths)) => check_rigs(&paths),
         Ok(Command::Serve {
@@ -1731,7 +1742,19 @@ mod tests {
     #[test]
     fn banner_names_the_agent_and_its_version() {
         assert_eq!(banner(), format!("loglab-agent {VERSION}"));
-        assert!(!VERSION.is_empty());
+        assert!(VERSION.starts_with("0.2."), "{VERSION}");
+        assert!(VERSION.contains(" ("), "{VERSION}");
+        assert!(
+            banner().len() <= 64,
+            "LabLog takes at most 64: {}",
+            banner()
+        );
+        assert!(matches!(parse(&args("--version")), Ok(Command::Version)));
+        assert!(matches!(parse(&args("version")), Ok(Command::Version)));
+        assert!(matches!(
+            parse_radio_agent(&args("--version")),
+            Ok(Command::Version)
+        ));
     }
 
     #[test]

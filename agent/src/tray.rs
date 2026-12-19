@@ -396,6 +396,15 @@ pub fn question_box(about: &str, yes_does: &str) -> String {
     format!("{about}\n\nYes: {yes_does}.\nNo: leave the radio as it is.")
 }
 
+/// The version's number alone, as `0.2.290`, for the icon's short hover
+/// text (the menu's top line has all of [`crate::VERSION`]).
+#[must_use]
+pub fn short_version() -> &'static str {
+    crate::VERSION
+        .split_once(' ')
+        .map_or(crate::VERSION, |(number, _)| number)
+}
+
 /// What the tray's menu can ask `station` to do, as typed at its console.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Choice {
@@ -818,6 +827,14 @@ mod tests {
                 .balloon(),
             Some("Radio lost: it hasn't answered for 15 s (unplugged).".to_owned())
         );
+    }
+
+    #[test]
+    fn the_hover_text_has_the_version_number_alone() {
+        let short = super::short_version();
+        assert!(short.starts_with("0.2."), "{short}");
+        assert!(!short.contains(' '), "{short}");
+        assert!(crate::VERSION.starts_with(short));
     }
 
     #[test]

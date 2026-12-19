@@ -263,6 +263,12 @@ struct Face {
     icon: nwg::TrayNotification,
     lights: Vec<(Light, nwg::Icon)>,
     menu: nwg::Menu,
+    /// Greyed, at the top: which build this is.
+    version: nwg::MenuItem,
+    /// What's seldom wanted (brian, 2026-12-19: "how much of this is
+    /// really needed?"): everything but Use FlexRadio, Auto mode, Open log
+    /// and Quit.
+    more: nwg::Menu,
     fix: nwg::MenuItem,
     keep_menu: nwg::Menu,
     keep: Vec<nwg::MenuItem>,
@@ -272,7 +278,7 @@ struct Face {
     auto: nwg::MenuItem,
     /// "Use FlexRadio", not there standing alone.
     flex: Option<nwg::MenuItem>,
-    /// VARA receive louder and quieter, beside Use FlexRadio.
+    /// VARA receive louder and quieter, under More.
     vara: Option<(nwg::MenuItem, nwg::MenuItem)>,
     lab_menu: nwg::Menu,
     enroll: nwg::MenuItem,
@@ -357,17 +363,36 @@ impl Face {
                     .build(item),
             )
         };
-        item("Fix radio settings", &face.menu, &mut face.fix)?;
+        built(
+            nwg::MenuItem::builder()
+                .text(&format!("{} {}", title(), crate::VERSION))
+                .disabled(true)
+                .parent(&face.menu)
+                .build(&mut face.version),
+        )?;
+        face.separator()?;
+        if !standalone {
+            face.flex_item()?;
+        }
+        item("Auto mode", &face.menu, &mut face.auto)?;
+        item("Open log", &face.menu, &mut face.log)?;
+        built(
+            nwg::Menu::builder()
+                .text("More")
+                .parent(&face.menu)
+                .build(&mut face.more),
+        )?;
+        item("Fix radio settings", &face.more, &mut face.fix)?;
         built(
             nwg::Menu::builder()
                 .text("Keep as my setup")
-                .parent(&face.menu)
+                .parent(&face.more)
                 .build(&mut face.keep_menu),
         )?;
         built(
             nwg::Menu::builder()
                 .text("Restore setup")
-                .parent(&face.menu)
+                .parent(&face.more)
                 .build(&mut face.restore_menu),
         )?;
         for name in MY_SETUPS {
@@ -380,36 +405,49 @@ impl Face {
             item(&shown, &face.restore_menu, &mut restore)?;
             face.restore.push(restore);
         }
-        item("Compare with kept setups", &face.menu, &mut face.compare)?;
-        face.separator()?;
-        item("Auto mode", &face.menu, &mut face.auto)?;
+        item("Compare with kept setups", &face.more, &mut face.compare)?;
         if !standalone {
-            face.flex_items()?;
+            face.vara_items()?;
         }
-        built(
-            nwg::Menu::builder()
-                .text("Lab radio")
-                .parent(&face.menu)
-                .build(&mut face.lab_menu),
-        )?;
-        item(
-            "Enroll: put the lab's profiles on as programs start",
-            &face.lab_menu,
-            &mut face.enroll,
-        )?;
-        item(
-            "Leave out: never change it on its own",
-            &face.lab_menu,
-            &mut face.leave_out,
-        )?;
+        face.lab_items()?;
         face.stock_items(standalone)?;
         if standalone {
             face.profile_items()?;
         }
-        item("Open log", &face.menu, &mut face.log)?;
         face.separator()?;
         item("Quit", &face.menu, &mut face.quit)?;
         Ok(face)
+    }
+
+    /// One item, `text`, in `parent`.
+    fn item(text: &str, parent: &nwg::Menu, item: &mut nwg::MenuItem) -> Result<(), String> {
+        built(
+            nwg::MenuItem::builder()
+                .text(text)
+                .parent(parent)
+                .build(item),
+        )
+    }
+
+    /// The Lab radio menu: enroll the radio, or leave it out.
+    fn lab_items(&mut self) -> Result<(), String> {
+        built(
+            nwg::Menu::builder()
+                .text("Lab radio")
+                .parent(&self.more)
+                .build(&mut self.lab_menu),
+        )?;
+        Self::item(
+            "Enroll: put the lab's profiles on as programs start",
+            &self.lab_menu,
+            &mut self.enroll,
+        )?;
+        Self::item(
+            "Leave out: never change it on its own",
+            &self.lab_menu,
+            &mut self.leave_out,
+        )?;
+        Ok(())
     }
 
     /// The Lab Stock menu: put the model's Lab Stock on, or send the
@@ -418,7 +456,7 @@ impl Face {
         built(
             nwg::Menu::builder()
                 .text("Lab Stock")
-                .parent(&self.menu)
+                .parent(&self.more)
                 .build(&mut self.stock_menu),
         )?;
         for (text, item) in [
@@ -451,7 +489,7 @@ impl Face {
         built(
             nwg::Menu::builder()
                 .text("Save as lab profile")
-                .parent(&self.menu)
+                .parent(&self.more)
                 .build(&mut self.profile_menu),
         )?;
         for program in crate::profiles::PROGRAMS {
@@ -493,23 +531,33 @@ impl Face {
         );
     }
 
-    /// Use FlexRadio, unticked at every start (only the operator ticks it),
-    /// and VARA receive louder and quieter.
-    fn flex_items(&mut self) -> Result<(), String> {
-        let item = |text: &str, parent: &nwg::Menu, item: &mut nwg::MenuItem| {
+    /// Use FlexRadio, unticked at every start (only the operator ticks it).
+    fn flex_item(&mut self) -> Result<(), String> {
+        let mut flex = nwg::MenuItem::default();
+        built(
+            nwg::MenuItem::builder()
+                .text("Use FlexRadio")
+                .parent(&self.menu)
+                .build(&mut flex),
+        )?;
+        self.flex = Some(flex);
+        Ok(())
+    }
+
+    /// VARA receive louder and quieter (the FlexRadio's), under More.
+    fn vara_items(&mut self) -> Result<(), String> {
+        let (mut louder, mut quieter) = (nwg::MenuItem::default(), nwg::MenuItem::default());
+        for (text, item) in [
+            ("VARA receive louder (+3 dB)", &mut louder),
+            ("VARA receive quieter (-3 dB)", &mut quieter),
+        ] {
             built(
                 nwg::MenuItem::builder()
                     .text(text)
-                    .parent(parent)
+                    .parent(&self.more)
                     .build(item),
-            )
-        };
-        let mut flex = nwg::MenuItem::default();
-        item("Use FlexRadio", &self.menu, &mut flex)?;
-        self.flex = Some(flex);
-        let (mut louder, mut quieter) = (nwg::MenuItem::default(), nwg::MenuItem::default());
-        item("VARA receive louder (+3 dB)", &self.menu, &mut louder)?;
-        item("VARA receive quieter (-3 dB)", &self.menu, &mut quieter)?;
+            )?;
+        }
         self.vara = Some((louder, quieter));
         Ok(())
     }
@@ -612,7 +660,13 @@ impl Tray {
             self.light
         };
         self.face.show_light(light);
-        let mut tip = format!("{}\n{}{}", title(), self.model, self.radio);
+        let mut tip = format!(
+            "{} {}\n{}{}",
+            title(),
+            tray::short_version(),
+            self.model,
+            self.radio
+        );
         if tip.chars().count() > TIP_MOST {
             tip = tip.chars().take(TIP_MOST).collect();
         }
