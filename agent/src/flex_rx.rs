@@ -44,7 +44,7 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, SocketAddr, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -570,6 +570,25 @@ pub struct FlexRx {
     sending: Option<JoinHandle<()>>,
     /// The connection's thread, which puts the slice back as it ends.
     talking: Option<JoinHandle<Vec<String>>>,
+    /// Asks the connection's thread to set a program's setup up or put it
+    /// back (see `flex_program`).
+    setups: mpsc::Sender<Setup>,
+    /// What the connection's thread did about them, for the log.
+    setup_notes: Mutex<mpsc::Receiver<String>>,
+}
+
+/// What [`FlexRx::set_up_for`] and [`FlexRx::put_back_setup`] ask of the
+/// connection's thread.
+#[derive(Debug)]
+pub enum Setup {
+    /// Set `program`'s setup up on the slice and transmitter, keeping this
+    /// computer's RF power level in `records`.
+    Apply {
+        program: &'static str,
+        records: std::path::PathBuf,
+    },
+    /// Put back what the last setup changed.
+    PutBack,
 }
 
 /// How long [`FlexRx::start_waiting`] may wait for SmartSDR, and whom it
@@ -739,10 +758,7 @@ impl FlexRx {
                 );
             })
         };
-        let talking = {
-            let (slice, running) = (slice.clone(), Arc::clone(&running));
-            std::thread::spawn(move || keep_alive(control, &slice, streams, &running))
-        };
+        let (talking, setups, setup_notes) = talk(control, &slice, streams, &running);
         Ok(Self {
             slice,
             vox,
@@ -756,7 +772,30 @@ impl FlexRx {
             hearing: Some(hearing),
             sending: Some(sending),
             talking: Some(talking),
+            setups,
+            setup_notes: Mutex::new(setup_notes),
         })
+    }
+
+    /// Asks for `program`'s setup on the slice and transmitter (see
+    /// `flex_program`), once; what came of it arrives in
+    /// [`FlexRx::setup_notes`]. Nothing happens for a program with none.
+    pub fn set_up_for(&self, program: &'static str, records: std::path::PathBuf) {
+        let _ = self.setups.send(Setup::Apply { program, records });
+    }
+
+    /// Asks for what the last setup changed to be put back.
+    pub fn put_back_setup(&self) {
+        let _ = self.setups.send(Setup::PutBack);
+    }
+
+    /// What was done about setups since last asked, for the log.
+    #[must_use]
+    pub fn setup_notes(&self) -> Vec<String> {
+        self.setup_notes
+            .lock()
+            .map(|notes| notes.try_iter().collect())
+            .unwrap_or_default()
     }
 
     /// Stops the audio and puts the slice back: what was done, line by
@@ -890,12 +929,33 @@ fn keep_alive(
     slice: &OurSlice,
     streams: Streams,
     running: &AtomicBool,
+    setup: &SetupLink,
 ) -> Vec<String> {
     let mut pinged = Instant::now();
+    // What the program's setup changed, to put back.
+    let mut changed: Vec<String> = Vec::new();
     while running.load(Ordering::SeqCst) {
+        for asked in setup.asked.try_iter() {
+            let notes = match asked {
+                Setup::Apply { program, records } => {
+                    if changed.is_empty() {
+                        let (notes, put_back) = apply(&mut control, slice, program, &records);
+                        changed = put_back;
+                        notes
+                    } else {
+                        Vec::new()
+                    }
+                }
+                Setup::PutBack => put_back_setup(&mut control, &mut changed),
+            };
+            for note in notes {
+                let _ = setup.told.send(note);
+            }
+        }
         match control.line() {
             Err(why) => return vec![format!("Flex audio stopped: {why}")],
             Ok(Some(line)) => {
+                control.take(&line);
                 if let Line::Status(status) = flex::classify(&line)
                     && let Some(ClientNews::Gone(gone)) = client_news(status)
                     && control.look.bound == Some(gone)
@@ -920,11 +980,126 @@ fn keep_alive(
             }
         }
     }
-    put_back_commands(slice, streams)
-        .into_iter()
+    let mut done = put_back_setup(&mut control, &mut changed);
+    done.extend(
+        put_back_commands(slice, streams)
+            .into_iter()
+            .map(|command| match control.ask(&command) {
+                Ok(_) => format!("Flex: {command}"),
+                Err(why) => format!("Flex: {command} failed: {why}"),
+            }),
+    );
+    done
+}
+
+/// Starts the connection's thread ([`keep_alive`]): it, and the ends that
+/// ask it for setups and hear what came of them.
+fn talk(
+    control: Control,
+    slice: &OurSlice,
+    streams: Streams,
+    running: &Arc<AtomicBool>,
+) -> (
+    JoinHandle<Vec<String>>,
+    mpsc::Sender<Setup>,
+    mpsc::Receiver<String>,
+) {
+    let (setups, asked) = mpsc::channel();
+    let (told, setup_notes) = mpsc::channel();
+    let (slice, running) = (slice.clone(), Arc::clone(running));
+    let talking = std::thread::spawn(move || {
+        let setup = SetupLink { asked, told };
+        keep_alive(control, &slice, streams, &running, &setup)
+    });
+    (talking, setups, setup_notes)
+}
+
+/// The connection thread's ends of the setup requests.
+struct SetupLink {
+    asked: mpsc::Receiver<Setup>,
+    told: mpsc::Sender<String>,
+}
+
+/// How long the radio's status is read after a setup, before checking it.
+const SETUP_SETTLE: Duration = Duration::from_millis(1500);
+
+/// Sets `program`'s setup up on `slice` and the transmitter: what was
+/// done, for the log, and the commands that put it back.
+fn apply(
+    control: &mut Control,
+    slice: &OurSlice,
+    program: &str,
+    records: &std::path::Path,
+) -> (Vec<String>, Vec<String>) {
+    let empty = BTreeMap::new();
+    let slice_now = control.look.slices.get(&slice.number).unwrap_or(&empty);
+    let power = crate::flex_program::station_power(
+        records,
+        control.look.transmit.get("rfpower").map(String::as_str),
+    );
+    let plan = crate::flex_program::plan(
+        program,
+        slice.number,
+        slice_now,
+        &control.look.transmit,
+        power,
+    );
+    let mut notes = Vec::new();
+    if plan.checks.is_empty() && plan.unknown.is_empty() {
+        return (notes, Vec::new());
+    }
+    let mut put_back = Vec::new();
+    for (command, back) in plan.commands.iter().zip(&plan.put_back) {
+        match control.ask(command) {
+            Ok(_) => put_back.extend(back.clone()),
+            Err(why) => notes.push(format!("FlexRadio {program} setup: {why}")),
+        }
+    }
+    let settle = Instant::now() + SETUP_SETTLE;
+    while Instant::now() < settle {
+        match control.line() {
+            Ok(Some(line)) => control.take(&line),
+            Ok(None) => {}
+            Err(_) => break,
+        }
+    }
+    let slice_after = control.look.slices.get(&slice.number).unwrap_or(&empty);
+    let left = crate::flex_program::not_taken(&plan.checks, slice_after, &control.look.transmit);
+    if plan.changes.is_empty() {
+        notes.push(format!(
+            "FlexRadio {program} setup: slice {} and the transmitter were already set up.",
+            slice.letter
+        ));
+    } else {
+        notes.push(format!(
+            "FlexRadio {program} setup on slice {}: {}.",
+            slice.letter,
+            plan.changes.join(", ")
+        ));
+    }
+    if !left.is_empty() {
+        notes.push(format!(
+            "FlexRadio {program} setup: the radio didn't take: {}.",
+            left.join(", ")
+        ));
+    }
+    if !plan.unknown.is_empty() {
+        notes.push(format!(
+            "FlexRadio {program} setup: left alone, the radio doesn't report: {}.",
+            plan.unknown.join(", ")
+        ));
+    }
+    (notes, put_back)
+}
+
+/// Puts back what the last setup changed, emptying `changed`: what was
+/// done, for the log.
+fn put_back_setup(control: &mut Control, changed: &mut Vec<String>) -> Vec<String> {
+    changed
+        .drain(..)
         .map(|command| match control.ask(&command) {
-            Ok(_) => format!("Flex: {command}"),
-            Err(why) => format!("Flex: {command} failed: {why}"),
+            Ok(_) => format!("Flex: put back: {command}"),
+            Err(why) => format!("Flex: put back {command} failed: {why}"),
         })
         .collect()
 }
@@ -1442,6 +1617,153 @@ mod tests {
             Ok(("A".to_owned(), 1))
         );
         assert!(letter(&[(1, "client_handle=0x11111111 index_letter=A")]).is_err());
+    }
+
+    /// A radio whose slice SmartSDR left for SSB with NB on and the
+    /// transmitter at 0 W with DEXP lit: it echoes each setting as its
+    /// status, as a FlexRadio does, and hands back every command heard.
+    fn pretend_ssb_radio() -> Option<(SocketAddr, std::thread::JoinHandle<Vec<String>>)> {
+        let listener = TcpListener::bind("127.0.0.1:0").ok()?;
+        let address = listener.local_addr().ok()?;
+        let radio = std::thread::spawn(move || {
+            let mut heard = Vec::new();
+            let Ok((stream, _)) = listener.accept() else {
+                return heard;
+            };
+            let Ok(mut writer) = stream.try_clone() else {
+                return heard;
+            };
+            let _ = writeln!(writer, "V1.4.0.0");
+            let _ = writeln!(writer, "H12345678");
+            for line in BufReader::new(stream).lines() {
+                let Ok(line) = line else { break };
+                let Some((seq, command)) = line.strip_prefix('C').and_then(|l| l.split_once('|'))
+                else {
+                    continue;
+                };
+                heard.push(command.to_owned());
+                let mut answer = String::new();
+                let status = match command {
+                    "sub client all" => Some(
+                        "client 0x38F7B742 connected local_ptt=1 client_id=114C1CFC-0000 program=SmartSDR-Win station=FL-1"
+                            .to_owned(),
+                    ),
+                    "sub slice all" => Some(
+                        "slice 0 in_use=1 client_handle=0x38F7B742 index_letter=A dax=1 \
+                         mode=USB filter_lo=100 filter_hi=2800 agc_mode=med nb=1 nr=0 anf=0 \
+                         apf=0 rit_on=0 xit_on=0 squelch=0 tx=1"
+                            .to_owned(),
+                    ),
+                    "sub tx all" => Some(
+                        "transmit rfpower=0 tunepower=10 dax=1 speech_processor_enable=0 \
+                         compander=1 vox_enable=0 sb_monitor=0 lo=100 hi=2900"
+                            .to_owned(),
+                    ),
+                    "stream create type=dax_rx dax_channel=1" => {
+                        answer = "0x04000008".to_owned();
+                        None
+                    }
+                    "stream create type=dax_tx" => {
+                        answer = "0x84000000".to_owned();
+                        None
+                    }
+                    _ => command
+                        .strip_prefix("slice set ")
+                        .map(|rest| format!("slice {rest}"))
+                        .or_else(|| {
+                            command.strip_prefix("filt 0 ").and_then(|edges| {
+                                edges.split_once(' ').map(|(lo, hi)| {
+                                    format!("slice 0 filter_lo={lo} filter_hi={hi}")
+                                })
+                            })
+                        })
+                        .or_else(|| {
+                            command
+                                .strip_prefix("transmit set ")
+                                .map(|rest| format!("transmit {rest}"))
+                        }),
+                };
+                if let Some(status) = status {
+                    let _ = writeln!(writer, "S0|{status}");
+                }
+                let _ = writeln!(writer, "R{seq}|0|{answer}");
+                if command == "stream remove 0x04000008" {
+                    break;
+                }
+            }
+            heard
+        });
+        Some((address, radio))
+    }
+
+    /// Data2G's setup goes on once, says what changed, and is put back
+    /// when asked; RF power is never put back to 0.
+    #[test]
+    fn sets_up_data2g_then_puts_it_back() -> Result<(), String> {
+        let (address, radio) = pretend_ssb_radio().ok_or("no pretend radio")?;
+        let records = std::env::temp_dir().join(format!("flex-setup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&records);
+        let rx = FlexRx::start(address, 0x38F7_B742)?;
+        rx.set_up_for(crate::flex_program::DATA2G, records.clone());
+        // Asked twice, it is set up once.
+        rx.set_up_for(crate::flex_program::DATA2G, records.clone());
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut notes = Vec::new();
+        while notes.len() < 2 {
+            assert!(Instant::now() < deadline, "no setup notes: {notes:?}");
+            notes.extend(rx.setup_notes());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            notes[0],
+            "FlexRadio Data2G setup on slice A: Mode USB -> DIGU, Receive filter 100-2800 Hz \
+             -> 100-3100 Hz, AGC med -> slow, NB on -> off, DEXP on -> off, RF power 0 -> 10 \
+             (this computer's level)."
+        );
+        assert!(
+            notes[1].starts_with(
+                "FlexRadio Data2G setup: left alone, the radio doesn't report: WNB, NRL"
+            )
+        );
+        rx.put_back_setup();
+        let mut back = Vec::new();
+        while back.len() < 5 {
+            assert!(Instant::now() < deadline, "not put back: {back:?}");
+            back.extend(rx.setup_notes());
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        assert_eq!(
+            back,
+            [
+                "Flex: put back: slice set 0 mode=USB",
+                "Flex: put back: filt 0 100 2800",
+                "Flex: put back: slice set 0 agc_mode=med",
+                "Flex: put back: slice set 0 nb=1",
+                "Flex: put back: transmit set compander=1",
+            ]
+        );
+        // Stopping puts nothing more back: it was already.
+        assert_eq!(
+            rx.stop(),
+            [
+                "Flex: stream remove 0x84000000",
+                "Flex: stream remove 0x04000008"
+            ]
+        );
+        let heard = radio.join().map_err(|_| "the pretend radio failed")?;
+        assert_eq!(
+            heard
+                .iter()
+                .filter(|c| c.starts_with("slice set 0 mode") || c.contains("rfpower"))
+                .collect::<Vec<_>>(),
+            [
+                "slice set 0 mode=DIGU",
+                "transmit set rfpower=10",
+                "slice set 0 mode=USB"
+            ]
+        );
+        let _ = std::fs::remove_dir_all(&records);
+        Ok(())
     }
 
     #[test]

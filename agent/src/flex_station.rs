@@ -20,6 +20,8 @@
 //!   (`flex::FlexRadio::bind_to`).
 //! - WSJT-X, `JS8Call`, fldigi, MMSSTV and VARA set up to the card, as
 //!   each is closed (`programs`); one that is open is told about.
+//! - Data2G's setup on the slice and transmitter (`flex_program`), once
+//!   as Data2G takes the radio, put back when it lets go.
 //!
 //! `flex off`, quit, or losing the radio stops it: rig control first
 //! (unkeying the radio if a program has it keyed), then the audio, and the
@@ -201,6 +203,8 @@ fn session(
     let mut lost = false;
     let mut idle = false;
     let mut in_use = Instant::now();
+    // Whether Data2G's setup is on the radio (see `flex_program`).
+    let mut set_up_for_data2g = false;
     crate::show_until_stopped(shared.as_ref(), &heard, &serving, || {
         if let Some(closed) = open.closed_since() {
             crate::print_event(&format!(
@@ -213,6 +217,24 @@ fn session(
             && let Some(sound) = sound
         {
             crate::programs::set_up_for(sound, server.address(), crate::winlink::Tuning::Agent);
+        }
+        // Data2G (by itself or started by RFCHAT) gets its setup once as it
+        // takes the radio, and it is put back once Data2G has closed and
+        // no program is connected to rig control (RFCHAT keeps its
+        // connection while it starts Data2G again).
+        let data2g = open.is_open(crate::flex_program::DATA2G);
+        if data2g && !set_up_for_data2g {
+            set_up_for_data2g = true;
+            rx.set_up_for(crate::flex_program::DATA2G, records());
+        } else if set_up_for_data2g && !data2g && server.clients() == 0 {
+            set_up_for_data2g = false;
+            crate::print_event(
+                "FlexRadio: Data2G let go, so its setup is put back as the slice was.",
+            );
+            rx.put_back_setup();
+        }
+        for note in rx.setup_notes() {
+            crate::print_event(&note);
         }
         aim_receive(
             &rx,
