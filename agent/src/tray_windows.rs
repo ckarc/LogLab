@@ -637,6 +637,8 @@ struct Tray {
     model: String,
     /// The programs connected to the radio: (where from, name).
     programs: Vec<(String, String)>,
+    /// Keeps program balloons to one per program at a time.
+    program_balloons: tray::ProgramBalloons,
     /// The question waiting for a yes, and whether its box is showing.
     question: Option<u32>,
     box_open: bool,
@@ -845,13 +847,16 @@ impl Tray {
                 }
             }
             said @ (Said::Program(_) | Said::Other(_)) => {
-                if let Said::Program(text) = &said
-                    && let Some(gone) = tray::track_programs(text, &mut self.programs)
-                {
-                    self.face.notify(&format!(
-                        "{}{gone} is no longer using the radio.",
-                        self.model
-                    ));
+                if let Said::Program(text) = &said {
+                    let gone = tray::track_programs(text, &mut self.programs);
+                    if let Some(balloon) = self.program_balloons.balloon(
+                        text,
+                        gone.as_deref(),
+                        &self.programs,
+                        Instant::now(),
+                    ) {
+                        self.face.notify(&format!("{}{balloon}", self.model));
+                    }
                 }
                 let text = match &said {
                     Said::Program(text) | Said::Other(text) => text.clone(),
@@ -865,8 +870,11 @@ impl Tray {
                         std::thread::spawn(move || boxed(&text, false));
                     }
                     Some(_) => self.face.notify(&text),
+                    // A program's own balloon was decided above.
                     None => {
-                        if let Some(balloon) = said.balloon() {
+                        if matches!(said, Said::Other(_))
+                            && let Some(balloon) = said.balloon()
+                        {
                             self.face.notify(&format!("{}{balloon}", self.model));
                         }
                     }
@@ -920,6 +928,7 @@ pub fn run(options: &[String]) -> Result<(), String> {
         radio: "starting".to_owned(),
         model: String::new(),
         programs: Vec::new(),
+        program_balloons: tray::ProgramBalloons::default(),
         question: None,
         box_open: false,
         awaiting: None,
