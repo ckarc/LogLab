@@ -444,6 +444,9 @@ pub struct Levels {
     /// guessed (brian, 2026-12-19: FL-2 heard FL-1 at 3-7 dB, and the log
     /// had no ALC to say why).
     most_alc: AtomicU64,
+    /// The latest ALC reading, in dBFS as `f64` bits; [`NO_ALC`] before
+    /// one came.
+    last_alc: AtomicU64,
     /// What the transmit drive did, for the log.
     pub steps: Mutex<Vec<Step>>,
     /// Which meters were found.
@@ -459,6 +462,7 @@ impl Levels {
             forward_watts: AtomicU64::new(0),
             most_watts: AtomicU64::new(0),
             most_alc: AtomicU64::new(NO_ALC.to_bits()),
+            last_alc: AtomicU64::new(NO_ALC.to_bits()),
             steps: Mutex::default(),
             meters,
             started: Instant::now(),
@@ -516,8 +520,11 @@ impl Levels {
             .map(|mut steps| steps.drain(..).map(|step| format!("{step:?}")).collect())
             .unwrap_or_default();
         let alc = f64::from_bits(self.most_alc.swap(NO_ALC.to_bits(), Ordering::Relaxed));
+        let most_watts = f64::from_bits(self.most_watts.load(Ordering::Relaxed));
         let alc = if alc > NO_ALC {
             format!(", ALC on the air peaked {alc:.1} dBFS")
+        } else if most_watts >= flex_levels::ON_AIR_WATTS && self.meters.alc.is_some() {
+            ", no ALC reading came on the air".to_owned()
         } else {
             String::new()
         };
@@ -539,21 +546,33 @@ impl Levels {
         let find = |id: Option<u16>| {
             id.and_then(|id| readings.iter().find(|(n, _)| *n == id).map(|(_, v)| *v))
         };
-        let Some(forward) = find(self.meters.forward).map(flex_levels::watts) else {
-            return;
-        };
-        self.forward_watts
-            .store(forward.to_bits(), Ordering::Relaxed);
-        if forward > f64::from_bits(self.most_watts.load(Ordering::Relaxed)) {
-            self.most_watts.store(forward.to_bits(), Ordering::Relaxed);
+        // The radio may send ALC and forward power in different packets
+        // (FL-1, 2026-12-19: with the ALC meter found, no ALC reading ever
+        // reached the log while forward power did), so each is taken in on
+        // its own, and an ALC reading counts as on the air by the last
+        // forward power.
+        let forward = find(self.meters.forward).map(flex_levels::watts);
+        if let Some(forward) = forward {
+            self.forward_watts
+                .store(forward.to_bits(), Ordering::Relaxed);
+            if forward > f64::from_bits(self.most_watts.load(Ordering::Relaxed)) {
+                self.most_watts.store(forward.to_bits(), Ordering::Relaxed);
+            }
         }
         let alc = find(self.meters.alc).map(flex_levels::db);
-        if let Some(alc) = alc
-            && forward >= flex_levels::ON_AIR_WATTS
-            && alc > f64::from_bits(self.most_alc.load(Ordering::Relaxed))
-        {
-            self.most_alc.store(alc.to_bits(), Ordering::Relaxed);
+        if let Some(alc) = alc {
+            self.last_alc.store(alc.to_bits(), Ordering::Relaxed);
+            if self.on_air() && alc > f64::from_bits(self.most_alc.load(Ordering::Relaxed)) {
+                self.most_alc.store(alc.to_bits(), Ordering::Relaxed);
+            }
         }
+        let Some(forward) = forward else {
+            return;
+        };
+        let alc = alc.or_else(|| {
+            let last = f64::from_bits(self.last_alc.load(Ordering::Relaxed));
+            (last > NO_ALC).then_some(last)
+        });
         let step = self
             .tx
             .lock()
@@ -1462,6 +1481,27 @@ mod tests {
         let next = levels.describe();
         assert!(next.contains("(most since last line 0.0 W)"), "{next}");
         assert!(!next.contains("ALC on the air"), "{next}");
+    }
+
+    /// ALC and forward power in different packets: the ALC is still
+    /// logged and reaches the drive (FL-1, 2026-12-19: none was).
+    #[test]
+    fn takes_alc_from_its_own_packets() {
+        let levels = super::Levels::new(super::MeterIds {
+            forward: Some(8),
+            alc: Some(30),
+        });
+        levels.meter_readings(&[(8, 33 * 128)]);
+        levels.meter_readings(&[(30, -2 * 128)]);
+        let line = levels.describe();
+        assert!(line.contains("ALC on the air peaked -2.0 dBFS"), "{line}");
+        let quiet = super::Levels::new(super::MeterIds {
+            forward: Some(8),
+            alc: Some(30),
+        });
+        quiet.meter_readings(&[(8, 33 * 128)]);
+        let line = quiet.describe();
+        assert!(line.contains("no ALC reading came on the air"), "{line}");
     }
 
     #[test]
