@@ -2622,6 +2622,11 @@
       setError("#entry", "");
       resetEntry({ cleared: true });
     });
+    // Clear does what Esc does, for a mouse or a touch screen.
+    $("#entry-clear").addEventListener("click", () => {
+      setError("#entry", "");
+      resetEntry({ cleared: true });
+    });
     const callInput = $("#entry [name=CALL]");
     for (const type of ["input", "scroll", "keyup", "select"]) {
       callInput.addEventListener(type, () => showCallZeros(callInput));
