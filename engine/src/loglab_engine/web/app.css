@@ -313,6 +313,16 @@ button:disabled { opacity: 0.45; cursor: default; filter: none; transform: none;
 
 /* -- The log ----------------------------------------------------------- */
 
+/* The Log's one header line: its name, whose QSOs, how many, and its tools. */
+.log-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; margin-bottom: 10px; }
+.log-head h2 { margin: 0; }
+.log-head .log-whose { margin-left: 0; }
+.log-tools { display: flex; align-items: center; gap: 14px; margin-left: auto; position: relative; }
+.log-tools .table-tools, .log-tools .lotw-open { margin-left: 0; }
+.log-tools .table-tools { display: flex; }
+.log-find { display: inline-flex; padding: 4px; }
+.log-find[aria-expanded="false"] { color: var(--muted); }
+.log-find:hover { color: var(--accent); }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
 .filters input[type="search"] { width: 220px; text-transform: uppercase; border-radius: 999px; padding-left: 16px; }
 
@@ -640,8 +650,8 @@ body.arranging .module-head {
 .handle .grip { color: var(--accent); font-size: 18px; line-height: 1; }
 .handle .module-title { flex: 1; overflow: hidden; text-overflow: ellipsis; }
 /* Pop out: a box in a window of its own. */
-h2 .popout { margin-left: auto; padding: 2px 6px; font-size: 17px; font-weight: 500; line-height: 1; color: var(--muted); }
-h2 .popout:hover { color: var(--accent); }
+button.popout { margin-left: auto; padding: 2px 6px; font-size: 17px; font-weight: 500; line-height: 1; color: var(--muted); }
+button.popout:hover { color: var(--accent); }
 /* The Menu's list of boxes to show. */
 .box-picker { display: flex; flex-direction: column; gap: 6px; padding: 6px 0 4px 4px; }
 .box-picker label { color: var(--text); font-size: 14px; }
@@ -701,9 +711,9 @@ body.arranging .module.placing { outline: 2px dashed var(--accent); background: 
   .who { display: none; }
   .menu-open { margin-left: auto; }
   .filters input[type="search"] { width: 100%; }
-  .table-tools { position: static; }
+  .table-tools, .log-tools { position: static; }
   .chooser { left: 0; right: 0; width: auto; }
-  .filters { position: relative; }
+  .filters, .log-head { position: relative; }
   main { width: 100%; }
   .workspace { grid-template-columns: minmax(0, 1fr); grid-auto-rows: auto; gap: 14px; }
   .widths { display: none; }

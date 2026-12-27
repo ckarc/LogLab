@@ -159,20 +159,23 @@
       </section>
 
       <section class="card module" data-module="log">
-        <h2>Log
+        <div class="log-head">
+          <h2>Log</h2>
           <span id="log-whose" class="log-whose" hidden>
             <span class="whose-side" data-whose="mine">My QSOs</span>
             <button type="button" id="log-club" class="slide" role="switch" aria-checked="false" aria-label="Club QSOs: every operator's QSOs in this operation, not only mine" title="Slide for every operator's QSOs in this operation"><span class="knob"></span></button>
             <span class="whose-side" data-whose="club" title="Every operator's QSOs in this operation">Club QSOs</span>
           </span>
-        </h2>
-        <div class="filters">
-          <input id="search" type="search" placeholder="Find a call" maxlength="20" spellcheck="false">
-          <label class="inline"><input id="show-deleted" type="checkbox"> Show deleted</label>
-          <select id="log-operation" class="log-operation" aria-label="Which QSOs the Log shows" hidden><option value="">All QSOs</option></select>
           <span id="count" class="hint"></span>
-          <span id="log-tools" class="table-tools"></span>
-          <button type="button" id="lotw-open" class="link lotw-open">LoTW</button>
+          <div class="log-tools">
+            <button type="button" id="log-find" class="link log-find" aria-expanded="false" aria-controls="log-filters" aria-label="Find a call, or show deleted QSOs" title="Find a call, or show deleted QSOs"><svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.75"/><path d="M10.4 10.4 14.5 14.5"/></svg></button>
+            <span id="log-tools" class="table-tools"></span>
+            <button type="button" id="lotw-open" class="link lotw-open">LoTW</button>
+          </div>
+        </div>
+        <div id="log-filters" class="filters" hidden>
+          <input id="search" type="search" placeholder="Find a call" aria-label="Find a call" maxlength="20" spellcheck="false">
+          <label class="inline"><input id="show-deleted" type="checkbox"> Show deleted</label>
         </div>
         <div id="op-tally" class="op-tally" hidden></div>
         <div id="log-wrap" class="table-wrap">
@@ -329,6 +332,10 @@
           <button type="button" id="op-edit" class="link" hidden>Change or end this operation</button>
           <button type="button" id="import-open" class="link">Import an ADIF file</button>
         </div>
+        <details id="op-ended" hidden>
+          <summary>Ended operations</summary>
+          <ul id="op-ended-list"></ul>
+        </details>
         <p id="op-error" class="error" role="alert"></p>
       </div>
     </details>
