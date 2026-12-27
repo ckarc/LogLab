@@ -350,6 +350,13 @@
     $("#op-summary").textContent = chosen ? chosen.summary : "";
     $("#op-period").textContent = chosen?.rules ? `When it runs: ${chosen.rules.period}` : "";
     $("#op-gota-field").hidden = !chosen?.gota;
+    // A program like POTA runs any time, so its operation needs no hours. They
+    // stay shown only on an operation that already has some, so they can be cleared.
+    const hours = $("#op-hours");
+    hours.hidden = Boolean(chosen?.program) && !(editing?.starts_at || editing?.ends_at);
+    if (hours.hidden) {
+      for (const end of ["starts", "ends"]) setup[`${end}_day`].value = setup[`${end}_time`].value = "";
+    }
     const box = $("#op-sent");
     box.replaceChildren();
     for (const part of chosen?.exchange?.sent || []) {
