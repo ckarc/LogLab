@@ -51,6 +51,9 @@
   const MAP_LOOKS = ["dark", "light"];
   const WORLD_QSOS = 50; // how many of the latest QSOs the world map draws, until the operator chooses
   const MAX_WORLD_QSOS = 500;
+  const LOG_ROWS = 10; // how many QSOs the Log shows before its bar, until the operator chooses
+  const LOG_ROW_CHOICES = [3, 5, 10, 15, 20, 25, 30, 50];
+  const MAX_LOG_ROWS = 100;
   const DEFAULT_LAYOUT = Object.freeze({
     version: 1,
     modules: Object.keys(MODULES).map((id) => ({ id, width: "full", side: "left", scale: 100, hidden: START_HIDDEN.has(id), ...(JOINS[id] && { width: JOINS[id].width, side: JOINS[id].side }) })),
@@ -70,6 +73,7 @@
     distance_unit: "mi",
     log_mine: true,
     stats_mine: false,
+    log_rows: LOG_ROWS,
   });
   // Panels: parts of a module the operator places above, below, or beside
   // the module's main content, the way boxes are placed on the page. Each
@@ -447,7 +451,9 @@
     const distance_unit = saved && saved.distance_unit === "km" ? "km" : "mi";
     const log_mine = !(saved && saved.log_mine === false);
     const stats_mine = Boolean(saved && saved.stats_mine === true);
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine };
+    const rows = saved && Number(saved.log_rows);
+    const log_rows = Number.isInteger(rows) && rows >= 1 && rows <= MAX_LOG_ROWS ? rows : LOG_ROWS;
+    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows };
   }
 
   function applyTheme(theme) {
@@ -712,6 +718,8 @@
       if (shownScale) shownScale.textContent = `${m.scale}%`;
       const auto = el.querySelector(".module-head .auto-expand input");
       if (auto) auto.checked = layout.auto_expand.includes(m.id);
+      const rowsList = el.querySelector(".module-head select.log-rows");
+      if (rowsList) setRowsChoice(rowsList, layout.log_rows);
     });
     applyPanels();
     pack();
@@ -1155,6 +1163,21 @@
     }
   }
 
+  // The Log's row choices, with the operator's own count among them if it
+  // is not one of the usual ones (saved from elsewhere).
+  function setRowsChoice(list, count) {
+    const counts = [...new Set([...LOG_ROW_CHOICES, count])].sort((a, b) => a - b);
+    if ([...list.options].map((o) => o.value).join() !== counts.join()) {
+      list.replaceChildren(...counts.map((n) => {
+        const option = document.createElement("option");
+        option.value = String(n);
+        option.textContent = `${n} QSOs`;
+        return option;
+      }));
+    }
+    list.value = String(count);
+  }
+
   function buildModuleHeads() {
     for (const [id, title] of Object.entries(MODULES)) {
       const head = document.createElement("div");
@@ -1255,6 +1278,23 @@
         }));
         auto.append(tick, " Auto expand");
         head.append(auto);
+      }
+      // How many QSOs the Log shows before its bar; the rest open from the bar.
+      if (id === "log") {
+        const rows = document.createElement("label");
+        rows.className = "log-rows";
+        rows.title = "How many QSOs the Log shows before its bar. The bar opens the rest.";
+        const list = document.createElement("select");
+        list.className = "log-rows";
+        list.setAttribute("aria-label", `${title}: how many QSOs it shows`);
+        setRowsChoice(list, layout.log_rows);
+        list.addEventListener("change", () => {
+          useLayout({ log_rows: Number(list.value) });
+          const log = expanders.get("log");
+          if (log) log.show();
+        });
+        rows.append("Show ", list);
+        head.append(rows);
       }
       if (HIDEABLE.has(id)) {
         const hide = document.createElement("button");
@@ -1926,12 +1966,36 @@
     mirror.scrollLeft = input.scrollLeft;
   }
 
+  // Every typed box on New QSO shows capitals as you type, whatever the
+  // Caps Lock key says, and what is stored is what is shown (entryFields).
+  // The box itself holds capitals, so the dupe check, the section list and
+  // everything else see them too; the cursor stays where it was. A value
+  // filled in from elsewhere (a callbook lookup) shows in capitals through
+  // the style sheet, and is stored in capitals. ADIF reads grid squares
+  // without regard to case (ADIF 3.1.6, data type GridSquare).
+  const CAPITAL_TYPES = new Set(["text", "search"]);
+  function entryCapitals(form) {
+    form.addEventListener("input", (event) => {
+      const box = event.target;
+      if (box.tagName !== "INPUT" || !CAPITAL_TYPES.has(box.type) || event.isComposing) return;
+      const typed = box.value;
+      const upper = typed.toUpperCase();
+      if (upper === typed) return;
+      const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = box;
+      box.value = upper;
+      // A letter that grows in capitals (ß to SS) moves the cursor to the end; any other stays put.
+      if (upper.length === typed.length && start !== null) box.setSelectionRange(start, end, direction);
+    }, { capture: true }); // before the box's own listeners, so they see capitals
+  }
+
   function entryFields(form) {
     const fields = [];
     const add = (name, value) => {
       // A box the operator's overlay leaves out is not sent (overlay.js).
       if (form[name] && form[name].closest("label").hidden) return;
-      const text = value.trim();
+      // Every box shows capitals (entryCapitals), and stores what it shows.
+      // The band is the one exception: ADIF bands are lower case, like 20m.
+      const text = name === "BAND" ? value.trim() : value.trim().toUpperCase();
       if (text) fields.push({ name, value: text, type: null });
     };
     add("CALL", form.CALL.value.toUpperCase());
@@ -2324,14 +2388,14 @@
     return (table.tHead ? table.tHead.offsetHeight : 0) + rows.reduce((sum, row) => sum + row.offsetHeight, 0) + 2;
   }
 
-  // The Log shows ten rows; the bar opens the rest.
+  // The Log shows the operator's count of rows (ten at first); the bar opens the rest.
   $("#log-wrap").classList.add("rows-wrap");
   expander({
     id: "log",
     box: moduleEl("log"),
     part: $("#log-wrap"),
     label: () => `All ${$("#log tbody").rows.length} shown`,
-    compact: () => rowsHeight($("#log"), 10),
+    compact: () => rowsHeight($("#log"), layout.log_rows),
   });
 
   // -- One QSO: fields, edit, delete, restore, history -------------------
@@ -2731,11 +2795,12 @@
       // Panels go back to their places with the boxes.
       // An overlay's own layout is its starting point (overlay.js).
       const base = normalize(overlayDefault || DEFAULT_LAYOUT);
-      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine };
+      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows };
       applyLayout();
       saveLayout();
     });
     $("#entry").addEventListener("submit", storeQso);
+    entryCapitals($("#entry"));
     // A date box is one Tab stop, not three: the browser stops on month, day
     // and year in turn, so Tab (or Shift+Tab) leaves it at once. Typing the
     // date and its calendar still work. New QSO's own Tab order (overlay.js)
