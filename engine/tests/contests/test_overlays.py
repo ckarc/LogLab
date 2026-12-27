@@ -10,7 +10,7 @@ from importlib.resources import files
 
 import pytest
 
-from loglab_engine.contests import EVERYDAY, OverlayError, overlay, overlays, parse
+from loglab_engine.contests import EVERYDAY, Overlay, OverlayError, overlay, overlays, parse
 
 
 def test_the_shipped_overlays_are_everyday_then_the_field_days() -> None:
@@ -178,6 +178,25 @@ def test_an_exchange_pattern_must_compile() -> None:
     raw["exchange"]["received"][0]["pattern"] = "["
     with pytest.raises(OverlayError, match="pattern"):
         parse(_bytes(raw), "test.json")
+
+
+@pytest.mark.parametrize("found", [o for o in overlays() if o.is_contest], ids=lambda o: o.id)
+def test_each_contest_stores_on_tab_out_of_the_last_exchange_box(found: Overlay) -> None:
+    """Tab out of the last received exchange box stores the QSO (store_after)."""
+    assert found.exchange is not None
+    assert found.entry.store_after == found.exchange.received[-1].field
+
+
+def test_wfd_stores_on_tab_out_of_section() -> None:
+    """Winter Field Day stores when Tab leaves Section."""
+    found = overlay("wfd")
+    assert found is not None
+    assert found.entry.store_after == "ARRL_SECT"
+
+
+def test_no_shipped_overlay_leans_on_live() -> None:
+    """Every QSO is stamped when stored now, so no shipped overlay sets ``live``."""
+    assert not any(o.entry.live for o in overlays())
 
 
 def test_winter_field_day_setup_offers_only_what_its_rules_allow() -> None:

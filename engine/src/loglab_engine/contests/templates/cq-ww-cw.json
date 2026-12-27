@@ -128,7 +128,7 @@
       "TIME_ON",
       "COMMENT"
     ],
-    "live": true
+    "store_after": "CQZ"
   },
   "layout": {
     "modules": [

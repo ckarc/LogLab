@@ -77,7 +77,6 @@
       "NAME",
       "COMMENT"
     ],
-    "live": true,
     "store_after": "STATE"
   },
   "layout": {

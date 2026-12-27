@@ -2619,6 +2619,23 @@
       saveLayout();
     });
     $("#entry").addEventListener("submit", storeQso);
+    // A date box is one Tab stop, not three: the browser stops on month, day
+    // and year in turn, so Tab (or Shift+Tab) leaves it at once. Typing the
+    // date and its calendar still work. New QSO's own Tab order (overlay.js)
+    // runs after this and has the last word there.
+    document.addEventListener("keydown", (event) => {
+      const box = event.target;
+      if (event.key !== "Tab" || event.altKey || event.ctrlKey || event.metaKey) return;
+      if (!(box instanceof HTMLInputElement) || box.type !== "date") return;
+      const scope = box.closest("dialog[open]") || document;
+      const stops = [...scope.querySelectorAll("input, select, textarea, button, a[href], [tabindex]")]
+        .filter((el) => el.tabIndex >= 0 && !el.disabled && el.type !== "hidden" && el.getClientRects().length > 0);
+      const at = stops.indexOf(box);
+      const next = stops[at + (event.shiftKey ? -1 : 1)];
+      if (at < 0 || !next) return; // the first or last stop: the page's own way out
+      event.preventDefault();
+      next.focus();
+    }, { capture: true });
     // Esc anywhere in New QSO throws the half-typed contact away and starts
     // over. Nothing was journaled yet, so nothing is logged. An open band or
     // mode list takes its own Esc first.

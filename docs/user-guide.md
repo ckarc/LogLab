@@ -113,9 +113,15 @@ The **New QSO** box is where you type.
    letter O.
 2. **Tab** moves to the next box. In a contest the boxes follow the
    exchange, so Tab goes where you need to be next.
-3. Date and time fill in for you. **Now** sets them to this moment, in UTC.
-   Type a time as `1805`.
-4. Press **Enter** or click **Store QSO**.
+3. Date and time fill in for you and keep up with the clock, so the QSO is
+   stamped with the moment you store it, in UTC. To log a QSO made earlier,
+   type its time, like `1805`; then it stays as typed. **Now** puts it back
+   to the clock.
+4. Press **Enter** or click **Store QSO**. In a contest, **Tab** out of the
+   last exchange box (Section in Field Day and Winter Field Day) stores the
+   QSO too. **Shift+Tab** goes back without storing.
+   A date box is one Tab stop: Tab leaves it at once, and typing the date
+   or using its calendar still works.
 
 The QSO is in the log the moment the server saves it. There is no
 "saved!" message; it simply appears at the top of the Log and the form
