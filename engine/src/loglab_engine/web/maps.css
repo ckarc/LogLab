@@ -73,11 +73,12 @@
   --map-unworked-ink: #4c5a72;
 }
 
-/* One finger scrolls the page over the whole map; two pinch to zoom it.
-   Zoomed in, one finger moves the map. */
-#map-svg { display: block; width: 100%; height: auto; max-height: 75vh; touch-action: pan-x pan-y; user-select: none; cursor: zoom-in; }
-#map-svg.zoomed { cursor: grab; touch-action: none; }
-#map-svg.zoomed:active { cursor: grabbing; }
+/* Grab the map to move it. Over the whole map, one finger up or down scrolls
+   the page and sideways moves the map; two pinch to zoom it. Zoomed in, one
+   finger moves the map every way. */
+#map-svg { display: block; width: 100%; height: auto; max-height: 75vh; touch-action: pan-y; user-select: none; cursor: grab; }
+#map-svg.held { touch-action: none; }
+#map-svg:active, #map-svg:active * { cursor: grabbing; }
 body.solo #map-svg { max-height: calc(100vh - 200px); }
 
 .map-bg { fill: var(--map-bg); }
@@ -96,7 +97,7 @@ body.solo #map-svg { max-height: calc(100vh - 200px); }
 .map-path .hit { stroke: transparent; stroke-width: 12; }
 .map-path .line { stroke-width: 1.3; opacity: var(--age, 1); }
 .map-path.newest .line { stroke-width: 2.2; }
-.map-path:hover .line, .map-path:focus .line { stroke-width: 3; opacity: 1; }
+.map-path:hover .line, .map-path:focus-visible .line { stroke-width: 3; opacity: 1; }
 .map-path.picked .line { stroke: var(--map-ink); stroke-width: 3; opacity: 1; }
 .map-path:focus { outline: none; }
 
@@ -133,7 +134,7 @@ body.solo #map-svg { max-height: calc(100vh - 200px); }
 .map-zones path.worked { fill-opacity: calc(0.12 + 0.24 * var(--q, 0)); }
 .map-zones path:hover { fill-opacity: 0.2; }
 .map-zones path.worked:hover { fill-opacity: 0.45; }
-.map-zones path.picked, .map-zones path:focus { outline: none; stroke: #ffd25e; stroke-width: 2.4; }
+.map-zones path.picked, .map-zones path:focus-visible { outline: none; stroke: #ffd25e; stroke-width: 2.4; }
 
 .map-zone-label { pointer-events: none; }
 .map-zone-label circle { fill: var(--map-pill); stroke: var(--map-zone-line); stroke-width: 1; }
@@ -156,7 +157,7 @@ body.solo #map-svg { max-height: calc(100vh - 200px); }
 .map-areas path.worked { fill: var(--map-worked); fill-opacity: calc(0.45 + 0.55 * var(--q, 0)); }
 .map-areas path.partly { fill: url(#map-stripes); }
 .map-areas path:hover { fill-opacity: 0.75; }
-.map-areas path.picked, .map-areas path:focus { outline: none; stroke: #ffd25e; stroke-width: 2.4; }
+.map-areas path.picked, .map-areas path:focus-visible { outline: none; stroke: #ffd25e; stroke-width: 2.4; }
 .map-stripe-bg { fill: var(--map-unworked); }
 .map-stripe { fill: var(--map-worked); }
 
@@ -221,6 +222,6 @@ body.solo #map-svg { max-height: calc(100vh - 200px); }
 .map-legend .chip.hunted i { background: #34d399; }
 .map-legend .chip.activated i { background: #fbbf24; }
 
-/* How to zoom, until the operator has zoomed in. */
+/* How to move and zoom, until the operator has. */
 .map-hint { position: absolute; top: 10px; right: 10px; padding: 4px 9px; border-radius: 999px; background: var(--map-pill); color: var(--map-ink); font-size: 11px; font-weight: 600; opacity: 0.85; pointer-events: none; transition: opacity 0.3s; }
 .map-hint.gone { opacity: 0; }

@@ -990,6 +990,7 @@
     svg.setAttribute("viewBox", `${view.x} ${view.y} ${view.w} ${view.h}`);
     const k = view.w / full.w;
     svg.classList.toggle("zoomed", k < 1 / 1.5);
+    svg.classList.toggle("held", k < 1); // one finger moves the map every way
     // Labels, ends and the station keep their size on screen however far the
     // map is zoomed or however narrow its box, down to a phone's width,
     // where they shrink with the map rather than cover it.
@@ -998,21 +999,34 @@
     for (const g of svg.querySelectorAll(".pin")) {
       g.setAttribute("transform", `translate(${g.dataset.x} ${g.dataset.y}) scale(${s})`);
     }
-    $("#map-fit").disabled = view.w >= full.w;
-    $("#map-hint").classList.toggle("gone", view.w < full.w);
+    const whole = view.w >= full.w && view.x === full.x && view.y === full.y;
+    $("#map-fit").disabled = whole;
+    $("#map-hint").classList.toggle("gone", !whole);
   }
 
+  // The map can be moved past its edges at any zoom, the whole map included,
+  // but the middle of the frame stays on it, so it is never lost from sight.
   function clampView() {
     view.w = Math.min(full.w, Math.max(full.w / MAX_ZOOM, view.w));
     view.h = view.w * (full.h / full.w);
-    view.x = Math.min(full.x + full.w - view.w, Math.max(full.x, view.x));
-    view.y = Math.min(full.y + full.h - view.h, Math.max(full.y, view.y));
+    view.x = Math.min(full.x + full.w, Math.max(full.x, view.x + view.w / 2)) - view.w / 2;
+    view.y = Math.min(full.y + full.h, Math.max(full.y, view.y + view.h / 2)) - view.h / 2;
+  }
+
+  // Zooming shows no more past an edge than the operator had moved to.
+  function clampZoom(before) {
+    clampView();
+    const right = Math.max(full.x + full.w, before.x + before.w);
+    const foot = Math.max(full.y + full.h, before.y + before.h);
+    view.x = Math.max(Math.min(full.x, before.x), Math.min(right - view.w, view.x));
+    view.y = Math.max(Math.min(full.y, before.y), Math.min(foot - view.h, view.y));
   }
 
   // Zoom by `factor` (above 1 zooms in) keeping the map point at (px, py)
   // where it is on screen; with no point, about the middle, or the station.
   function zoom(factor, px, py) {
     if (!view) return;
+    const before = view;
     const w = view.w / factor;
     const h = view.h / factor;
     let at = { x: view.x + view.w / 2, y: view.y + view.h / 2 };
@@ -1028,12 +1042,23 @@
     view = px === undefined
       ? { x: at.x - w / 2, y: at.y - h / 2, w, h, tab }
       : { x: at.x - (at.x - view.x) / factor, y: at.y - (at.y - view.y) / factor, w, h, tab };
-    clampView();
+    if (factor < 1 && view.w >= full.w) view = { ...full, tab }; // all the way out: the whole map, in place
+    else clampZoom(before);
     showView();
   }
 
-  function mapPoint(event) {
+  // Where the map is drawn on screen. In a box wider than the map is allowed
+  // to be tall for, it is drawn in the middle with room at both sides.
+  function drawnRect() {
     const r = svg.getBoundingClientRect();
+    const scale = Math.min(r.width / full.w, r.height / full.h);
+    const width = full.w * scale;
+    const height = full.h * scale;
+    return { left: r.left + (r.width - width) / 2, top: r.top + (r.height - height) / 2, width, height };
+  }
+
+  function mapPoint(event) {
+    const r = drawnRect();
     return {
       x: view.x + ((event.clientX - r.left) / r.width) * view.w,
       y: view.y + ((event.clientY - r.top) / r.height) * view.h,
@@ -1056,15 +1081,16 @@
     zoom(factor, p.x, p.y);
   }, { passive: false });
 
-  // Grab and move once zoomed in, with a mouse, pen or one finger; two
-  // fingers pinch to zoom and move together. A grab that moves more than a
+  // Grab and move at any zoom, with a mouse, pen or one finger; two fingers
+  // pinch to zoom and move together. Over the whole map, a finger moving up
+  // or down scrolls the page and one moving sideways grabs the map. A grab that moves more than a
   // few pixels is a move, never a tap on what is under it.
   const pointers = new Map();
   let drag = null;
   let pinch = null;
   const startPinch = () => {
     const [a, b] = [...pointers.values()];
-    const r = svg.getBoundingClientRect();
+    const r = drawnRect();
     const mid = { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 };
     pinch = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), at: mapPoint(mid), view: { ...view }, r };
     if (drag) drag.moved = true;
@@ -1095,8 +1121,8 @@
       showView();
       return;
     }
-    if (!drag || drag.id !== event.pointerId || view.w >= full.w) return;
-    const r = svg.getBoundingClientRect();
+    if (!drag || drag.id !== event.pointerId) return;
+    const r = drawnRect();
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
     if (!drag.moved && Math.hypot(dx, dy) < 4) return;
@@ -1118,7 +1144,14 @@
     if (pointers.size === 0) setTimeout(() => { if (pointers.size === 0) drag = null; }, 0);
   };
   svg.addEventListener("pointerup", endDrag);
-  svg.addEventListener("pointercancel", endDrag);
+  svg.addEventListener("pointercancel", (event) => {
+    // The browser took this finger to scroll the page: the map goes back.
+    if (drag && drag.id === event.pointerId && drag.moved && pointers.size === 1) {
+      view = drag.view;
+      showView();
+    }
+    endDrag(event);
+  });
   svg.addEventListener("dblclick", (event) => {
     const p = mapPoint(event);
     zoom(2, p.x, p.y);
