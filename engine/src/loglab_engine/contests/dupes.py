@@ -14,14 +14,11 @@ other station may have lost the first QSO.
 
 from __future__ import annotations
 
-import re
 import uuid
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Literal
-
-from loglab_engine.reference import section_for
 
 if TYPE_CHECKING:
     from loglab_engine.contests.overlay import ExchangePart, ModeGroup, Overlay
@@ -103,12 +100,7 @@ def classify(overlay: Overlay, fields: Mapping[str, str]) -> tuple[str | None, M
 
 
 def _part_ok(part: ExchangePart, value: str) -> bool:
-    value = value.strip().upper()
-    if value in part.also:
-        return True
-    if part.sections and section_for(value) is not None:
-        return True
-    return part.pattern is not None and re.fullmatch(part.pattern, value) is not None
+    return part.accepts(value)
 
 
 def exchange_problems(overlay: Overlay, fields: Mapping[str, str]) -> tuple[Problem, ...]:
