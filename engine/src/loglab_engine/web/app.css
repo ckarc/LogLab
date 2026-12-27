@@ -223,6 +223,10 @@ input:focus, select:focus {
   box-shadow: 0 0 0 4px var(--ring);
 }
 input[type="checkbox"] { width: auto; accent-color: var(--accent); }
+/* New QSO shows every typed box in capitals, a callbook fill-in too (app.js
+   entryCapitals); the hints stay as written. */
+#entry input[type="text"], #entry input:not([type]) { text-transform: uppercase; }
+#entry input::placeholder { text-transform: none; }
 input[name="CALL"], input[name="callsign"] {
   text-transform: uppercase;
   font-weight: 700;
