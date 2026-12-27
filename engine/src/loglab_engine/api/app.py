@@ -937,8 +937,12 @@ SortKey = Annotated[
     ),
 ]
 TableId = Literal["log", "profile"]
+# The Map box's tabs (web/maps.js). The world, section and zone maps were
+# once boxes of their own; layouts saved then still name them as modules.
+MapTab = Literal["world", "beam", "sections", "cq", "itu"]
+MAX_MAP_TABS: Final = 16
 # A panel inside a module, which the operator places on one side of the
-# module's main content: the map's list of sections still to work.
+# module's main content: the map's list of sections or zones still to work.
 PanelId = Literal["map.to-work"]
 PanelPlace = Literal["top", "bottom", "left", "right"]
 
@@ -1033,6 +1037,9 @@ class Layout(_Strict):
     everyday logging under their own call. ``by_overlay`` keeps how they
     arranged the page in each other overlay, to bring back when they return.
     ``world_qsos`` is how many of the latest QSOs the world map draws.
+    ``map_tabs`` is the Map box's tab the operator picked in each overlay,
+    where it is not the one the overlay starts on. ``map_look`` is how the
+    maps are drawn, dark or light, whatever the page's theme.
     ``log_mine`` is whether the Log, in an operation, shows only the
     operator's own QSOs rather than everyone's.
     ``bio_open`` is whether the station profile shows a biography opened
@@ -1057,6 +1064,10 @@ class Layout(_Strict):
         default_factory=dict
     )
     world_qsos: Annotated[int, Field(ge=1, le=MAX_PATHS)] = 50
+    map_tabs: Annotated[dict[OverlayId, MapTab], Field(max_length=MAX_MAP_TABS)] = Field(
+        default_factory=dict
+    )
+    map_look: Literal["dark", "light"] = "dark"
     bio_open: bool = False
     stats_open: bool = False
     expanded: Annotated[list[ExpandableId], Field(max_length=8)] = Field(default_factory=list)
