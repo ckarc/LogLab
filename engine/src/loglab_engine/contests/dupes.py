@@ -109,6 +109,23 @@ def exchange_problems(overlay: Overlay, fields: Mapping[str, str]) -> tuple[Prob
         return ()
     problems: list[Problem] = []
     for part in overlay.exchange.received:
+        if part.either:
+            # One box, logged in whichever field its value fits.
+            found = [(a.field, _get(fields, a.field)) for a in part.either]
+            given = [(n, v) for n, v in found if v is not None]
+            if not given:
+                if not part.optional:
+                    problems.append(
+                        Problem(part.box or "", part.label, f"{part.label} is missing.")
+                    )
+                continue
+            kind_name, kind_value = given[0]
+            kind = next(a for a in part.either if a.field == kind_name)
+            if not kind.accepts(kind_value):
+                problems.append(
+                    Problem(kind_name, part.label, f"{kind_value} is not a valid {kind.label}.")
+                )
+            continue
         name = part.field or ""
         value = _get(fields, name)
         if value is None:
@@ -125,6 +142,8 @@ def sent_problems(overlay: Overlay, values: Mapping[str, str]) -> tuple[Problem,
         return ()
     problems: list[Problem] = []
     for part in overlay.exchange.sent:
+        if not overlay.exchange.applies(part, values):
+            continue
         value = (values.get(part.key) or "").strip()
         if not value and part.optional:
             continue

@@ -1,0 +1,212 @@
+{
+  "format": 1,
+  "id": "arrl-rtty",
+  "name": "ARRL RTTY Roundup",
+  "summary": "RTTY only. Exchange a signal report and your state or province; DX stations send a serial number instead. Each station counts once per band, on 80, 40, 20, 15 and 10 m.",
+  "contest_id": "ARRL-RTTY",
+  "rules": {
+    "title": "ARRL RTTY Roundup Contest Rules, Version 3.0b",
+    "url": "https://contests.arrl.org/ContestRules/RTTY-RU-Rules.pdf",
+    "revised": "2026-12-27",
+    "period": "First full weekend of January (never January 1), 1800 UTC Saturday to 2359 UTC Sunday; single operators up to 24 of the 30 hours. (The rules are undated; revised is the day they were checked.)"
+  },
+  "bands": {
+    "allowed": [
+      "80m",
+      "40m",
+      "20m",
+      "15m",
+      "10m"
+    ]
+  },
+  "modes": {
+    "cw": [
+      "CW"
+    ],
+    "phone": [
+      "SSB",
+      "AM",
+      "FM",
+      "DIGITALVOICE"
+    ],
+    "excluded": [
+      "CW",
+      "SSB",
+      "AM",
+      "FM",
+      "DIGITALVOICE",
+      "PSK",
+      "FT8",
+      "FT4",
+      "FST4",
+      "FST4W",
+      "JT4",
+      "JT6M",
+      "JT9",
+      "JT44",
+      "JT65",
+      "ISCAT",
+      "JTMS",
+      "MSK144",
+      "Q65",
+      "WSPR",
+      "MFSK",
+      "OLIVIA",
+      "CONTESTI",
+      "DOMINO",
+      "HELL",
+      "MT63",
+      "PKT",
+      "PAC",
+      "SSTV",
+      "THOR",
+      "THRB",
+      "VARA",
+      "JS8",
+      "OPERA",
+      "ROS",
+      "DSTAR",
+      "C4FM",
+      "DMR"
+    ]
+  },
+  "dupes": {
+    "per": [
+      "band"
+    ],
+    "rule": "Contact each station only once per band (rule 2.3). RTTY is the only mode (rule 2.2)."
+  },
+  "exchange": {
+    "sent": [
+      {
+        "key": "side",
+        "label": "Your station is",
+        "hint": "In the US, Canada or Mexico (WVE), or DX",
+        "pattern": "^(WVE|DX)$",
+        "choices": [
+          {
+            "code": "WVE",
+            "name": "In the US, Canada or Mexico: send your state or province"
+          },
+          {
+            "code": "DX",
+            "name": "Anywhere else (DX): send a serial number"
+          }
+        ]
+      },
+      {
+        "key": "state",
+        "label": "Your state or province",
+        "hint": "Like KS",
+        "pattern": "^[A-Z]{2,3}$",
+        "when": {
+          "side": [
+            "WVE"
+          ]
+        }
+      }
+    ],
+    "sent_fields": {
+      "MY_STATE": "{state}",
+      "STX_STRING": "{state} {serial}"
+    },
+    "serial": {
+      "scope": "global",
+      "when": {
+        "side": [
+          "DX"
+        ]
+      }
+    },
+    "received": [
+      {
+        "key": "rst",
+        "field": "RST_RCVD",
+        "label": "Report",
+        "hint": "Like 599 or 59",
+        "pattern": "^[1-5][1-9][1-9]?$"
+      },
+      {
+        "key": "exchange",
+        "box": "EXCH",
+        "label": "State or serial",
+        "hint": "A state or province, like KS, or a DX station's serial number, like 123",
+        "either": [
+          {
+            "field": "STATE",
+            "label": "State or province",
+            "pattern": "^[A-Z]{2,3}$"
+          },
+          {
+            "field": "SRX",
+            "label": "Serial number",
+            "pattern": "^0*[1-9][0-9]{0,4}$"
+          }
+        ]
+      }
+    ]
+  },
+  "stats": {
+    "show": [
+      "rate",
+      "hourly",
+      "score",
+      "band_mode",
+      "operators",
+      "dupes"
+    ],
+    "points": {
+      "CW": 0,
+      "Phone": 0,
+      "Digital": 1
+    }
+  },
+  "entry": {
+    "fields": [
+      "CALL",
+      "RST_SENT",
+      "RST_RCVD",
+      "EXCH",
+      "BAND",
+      "MODE",
+      "FREQ",
+      "QSO_DATE",
+      "TIME_ON",
+      "COMMENT"
+    ],
+    "store_after": "EXCH"
+  },
+  "layout": {
+    "modules": [
+      {
+        "id": "entry",
+        "width": "half",
+        "side": "left"
+      },
+      {
+        "id": "map",
+        "width": "half",
+        "side": "right"
+      },
+      {
+        "id": "journal"
+      },
+      {
+        "id": "log"
+      },
+      {
+        "id": "detail"
+      }
+    ],
+    "log_columns": [
+      "time",
+      "call",
+      "band",
+      "mode",
+      "field:RST_RCVD",
+      "field:STATE",
+      "field:SRX",
+      "operator"
+    ]
+  }
+}

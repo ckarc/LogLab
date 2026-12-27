@@ -184,7 +184,8 @@ def test_an_exchange_pattern_must_compile() -> None:
 def test_each_contest_stores_on_tab_out_of_the_last_exchange_box(found: Overlay) -> None:
     """Tab out of the last received exchange box stores the QSO (store_after)."""
     assert found.exchange is not None
-    assert found.entry.store_after == found.exchange.received[-1].field
+    last = found.exchange.received[-1]
+    assert found.entry.store_after == (last.field or last.box)
 
 
 def test_wfd_stores_on_tab_out_of_section() -> None:

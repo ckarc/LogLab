@@ -287,6 +287,10 @@ button:disabled { opacity: 0.45; cursor: default; filter: none; transform: none;
   gap: 14px;
 }
 .grid .wide { grid-column: span 2; }
+/* The serial number to send, in a contest that numbers its QSOs (serial.js). */
+.serial-send { margin: 0 0 10px; font-size: 15px; }
+.serial-send strong { font-size: 28px; font-variant-numeric: tabular-nums; margin-left: 4px; }
+.serial-send.warn { color: var(--danger); font-weight: 600; }
 .row { display: flex; gap: 6px; }
 
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }

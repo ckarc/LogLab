@@ -298,8 +298,11 @@
   // What the Engine is sent for a QSO: in an operation, the Engine adds its
   // club call, the operator and the contest's fields (overlay.js).
   function body(entry) {
-    return entry.operation ? { id: entry.id, fields: entry.fields, operation: entry.operation }
-      : { id: entry.id, fields: entry.fields };
+    if (!entry.operation) return { id: entry.id, fields: entry.fields };
+    const out = { id: entry.id, fields: entry.fields, operation: entry.operation };
+    // The QSO attempt holding its sent serial number, in a contest that numbers QSOs (serial.js).
+    if (entry.serial) out.serial = entry.serial;
+    return out;
   }
 
   // Send one journal entry. True when the Engine has logged it.
@@ -1902,6 +1905,8 @@
     add("CLASS", form.CLASS.value.toUpperCase());
     add("ARRL_SECT", form.ARRL_SECT.value.toUpperCase());
     add("SIG_INFO", form.SIG_INFO.value.toUpperCase());
+    // Boxes overlay.js drew for this overlay's exchange (a serial, a zone).
+    for (const f of window.LabLogDrawnBoxes?.fields() || []) fields.push(f);
     add("COMMENT", form.COMMENT.value);
     return fields;
   }
@@ -1926,6 +1931,7 @@
       typedAt: new Date().toISOString(),
       problem: null,
       operation: layout.operation,
+      serial: layout.operation ? window.LabLogSerial?.attempt() || null : null,
     };
     // Into the journal before it goes anywhere (Principle XV).
     const journaled = writeJournal([...readJournal(), entry]);
