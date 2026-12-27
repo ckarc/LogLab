@@ -247,12 +247,14 @@
       </section>
 
       <section id="stats" class="card module" data-module="stats">
-        <h2>Operation stats <span id="stats-scope" class="hint"></span>
+        <h2>Operation stats
+          <!-- The slide comes before the text, whose length changes with it, so it stays put when moved. -->
           <span id="stats-whose" class="log-whose" hidden>
             <span class="whose-side" data-whose="team" title="Every operator's QSOs in this operation">Team</span>
             <button type="button" id="stats-me" class="slide" role="switch" aria-checked="false" aria-label="Me: count only my QSOs in this operation, not the whole team's" title="Slide to count only your own QSOs"><span class="knob"></span></button>
             <span class="whose-side" data-whose="me" title="Only your QSOs in this operation">Me</span>
           </span>
+          <span id="stats-scope" class="hint"></span>
         </h2>
         <p id="stats-none" class="hint">Stats show once you sign in: the group's in an operation like Field Day, your own when logging everyday.</p>
         <div id="stats-body" hidden></div>
