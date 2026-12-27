@@ -23,6 +23,8 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
+from loglab_engine.reference.sections import section_for
+
 MAX_FILE: Final = 64 * 1024
 TEMPLATES: Final = "templates"
 
@@ -138,6 +140,13 @@ class Dupes(_Strict):
         return self
 
 
+class Choice(_Strict):
+    """One value an operator can pick for an exchange part, and what it means."""
+
+    code: Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{1,8}$")]
+    name: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+
+
 class ExchangePart(_Strict):
     """One part of an exchange.
 
@@ -145,6 +154,14 @@ class ExchangePart(_Strict):
     ``pattern``, or be a section code when ``sections`` is set, or be one of
     ``also``. An ``optional`` received part may be left out, like the other
     station's park, which only a park-to-park contact has.
+
+    ``choices`` names the values the operator picks from when setting up an
+    operation, so the setup offers only what the rules allow. With
+    ``counted``, a value is a number from 1 to 99 followed by a choice, like
+    Winter Field Day's ``2O`` (two transmitters, Outdoor). A section part
+    offers every section by itself; its ``choices`` only name the ``also``
+    values, like ``MX`` for Mexico. Every choice must pass the part's own
+    check, so the pick list never offers a value the Engine would refuse.
     """
 
     key: Key
@@ -157,6 +174,8 @@ class ExchangePart(_Strict):
     also: Annotated[
         tuple[Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,8}$")], ...], Field(max_length=10)
     ] = ()
+    choices: Annotated[tuple[Choice, ...], Field(max_length=20)] = ()
+    counted: bool = False
 
     @model_validator(mode="after")
     def _checkable(self) -> Self:
@@ -169,7 +188,28 @@ class ExchangePart(_Strict):
             except re.error as error:
                 msg = f"{self.key}: the pattern is not valid: {error}"
                 raise ValueError(msg) from error
+        if self.counted and not self.choices:
+            msg = f"{self.key}: a counted part needs choices"
+            raise ValueError(msg)
+        codes = [c.code for c in self.choices]
+        if len(codes) != len(set(codes)):
+            msg = f"{self.key}: each choice may appear only once"
+            raise ValueError(msg)
+        for code in codes:
+            value = f"1{code}" if self.counted else code
+            if not self.accepts(value):
+                msg = f"{self.key}: the choice {value} does not pass the part's own check"
+                raise ValueError(msg)
         return self
+
+    def accepts(self, value: str) -> bool:
+        """Whether ``value`` is well formed for this part."""
+        value = value.strip().upper()
+        if value in self.also:
+            return True
+        if self.sections and section_for(value) is not None:
+            return True
+        return self.pattern is not None and re.fullmatch(self.pattern, value) is not None
 
 
 class Exchange(_Strict):

@@ -422,6 +422,8 @@
     get("pattern").value = part.pattern || "";
     get("also").value = (part.also || []).join(", ");
     get("optional").checked = Boolean(part.optional);
+    // The pick list's choices aren't edited here, but a copy keeps them.
+    row.picks = { choices: part.choices || [], counted: Boolean(part.counted) };
     const showPattern = () => { row.querySelector("[data-p-pattern]").hidden = get("check").value !== "pattern"; };
     get("check").addEventListener("change", showPattern);
     showPattern();
@@ -441,6 +443,7 @@
         sections,
         also: words(get("also")),
         optional: row.querySelector('[data-p="optional"]').checked,
+        ...(row.picks || {}),
       };
       if (received) part.field = get("field").toUpperCase() || null;
       return part;

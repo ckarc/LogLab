@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+from importlib.resources import files
 
 import pytest
 
@@ -196,3 +197,68 @@ def test_wfd_stores_on_tab_out_of_section() -> None:
 def test_no_shipped_overlay_leans_on_live() -> None:
     """Every QSO is stamped when stored now, so no shipped overlay sets ``live``."""
     assert not any(o.entry.live for o in overlays())
+
+
+def test_winter_field_day_setup_offers_only_what_its_rules_allow() -> None:
+    """The class is a count then H, I, O or M; the section list adds MX and DX.
+
+    From the Winter Field Day 2026 rules, V3: Category, Class and Location
+    Identifier.
+    """
+    wfd = overlay("wfd")
+    assert wfd is not None
+    assert wfd.exchange is not None
+    by_key = {p.key: p for p in wfd.exchange.sent}
+    klass = by_key["class"]
+    assert klass.counted
+    assert [c.code for c in klass.choices] == ["H", "I", "O", "M"]
+    assert klass.accepts("2O")
+    assert klass.accepts("12m")
+    assert not klass.accepts("2A")
+    assert not klass.accepts("0H")
+    section = by_key["section"]
+    assert {c.code: c.name for c in section.choices} == {
+        "MX": "Mexico",
+        "DX": "Outside the US, Canada and Mexico",
+    }
+    assert section.accepts("KS")
+    assert section.accepts("mx")
+    assert not section.accepts("ZZ")
+
+
+def _wfd_with_class(**changes: object) -> dict[str, object]:
+    wfd = overlay("wfd")
+    assert wfd is not None
+    raw = json.loads(wfd.model_dump_json())
+    raw["id"] = "test"
+    raw["exchange"]["sent"][0].update(changes)
+    result: dict[str, object] = raw
+    return result
+
+
+@pytest.mark.parametrize(
+    ("changes", "message"),
+    [
+        ({"choices": []}, "counted part needs choices"),
+        ({"choices": [{"code": "A", "name": "Not a class"}]}, "does not pass"),
+        (
+            {"choices": [{"code": "H", "name": "Home"}, {"code": "H", "name": "Home"}]},
+            "only once",
+        ),
+        ({"counted": False}, "does not pass"),
+    ],
+)
+def test_a_pick_list_must_agree_with_its_part(changes: dict[str, object], message: str) -> None:
+    """A pick list can't offer a value the Engine would refuse."""
+    with pytest.raises(OverlayError, match=message):
+        parse(_bytes(_wfd_with_class(**changes)), "test.json")
+
+
+def test_the_pick_list_script_is_served() -> None:
+    """The set-up form's pick lists load from the Engine, with no internet."""
+    web = files("loglab_engine") / "web"
+    page = (web / "index.html").read_text(encoding="utf-8")
+    assert "/static/picklist.js" in page
+    assert "/static/picklist.css" in page
+    assert (web / "picklist.js").is_file()
+    assert (web / "picklist.css").is_file()
