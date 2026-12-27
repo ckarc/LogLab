@@ -1214,7 +1214,12 @@
     }
     aimed = null;
   }
-  svg.addEventListener("click", (event) => { if (!(drag && drag.moved)) pick(event.target); });
+  // A grab that moved the map picks nothing and fills nothing; the cursor
+  // goes back to the New QSO box it was in.
+  svg.addEventListener("click", (event) => {
+    if (!(drag && drag.moved)) pick(event.target);
+    else if (aimed) fill(null);
+  });
   svg.addEventListener("keydown", (event) => {
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); pick(event.target); }
   });
