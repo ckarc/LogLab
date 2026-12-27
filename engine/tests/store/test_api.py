@@ -296,6 +296,7 @@ LAYOUT = {
     "distance_unit": "km",
     "log_mine": False,
     "stats_mine": True,
+    "log_rows": 25,
 }
 
 
@@ -327,7 +328,7 @@ def test_a_layout_belongs_to_the_operator_wherever_they_sign_in(
             "auto_expand": ["stats", "profile", "onair"],
             "distance_unit": "mi",
         }
-        | {"log_mine": True, "stats_mine": False}
+        | {"log_mine": True, "stats_mine": False, "log_rows": 10}
     }
 
 
@@ -361,6 +362,9 @@ def test_a_layout_belongs_to_the_operator_wherever_they_sign_in(
         ({"version": 1, "modules": [{"id": "log"}], "expanded": ["map"]}, "expanded"),
         ({"version": 1, "modules": [{"id": "log"}], "auto_expand": ["map"]}, "auto_expand"),
         ({"version": 1, "modules": [{"id": "log"}], "distance_unit": "nm"}, "distance_unit"),
+        ({"version": 1, "modules": [{"id": "log"}], "log_rows": 0}, "log_rows"),
+        ({"version": 1, "modules": [{"id": "log"}], "log_rows": 101}, "log_rows"),
+        ({"version": 1, "modules": [{"id": "log"}], "log_rows": 2.5}, "log_rows"),
         ({"version": 1, "modules": [{"id": "log"}], "map_tabs": {"wfd": "radar"}}, "map_tabs"),
         ({"version": 1, "modules": [{"id": "log"}], "map_tabs": {"WFD": "world"}}, "map_tabs"),
         (
