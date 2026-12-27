@@ -141,6 +141,7 @@
 
   function markSent() {
     if (!held || held.transmitted || !form.CALL.value.trim()) return;
+    if (window.LabLogKeyed?.maybe(form.CALL.value)) return; // maybe a frequency, band or mode, not a call (keyed.js)
     held.transmitted = true;
     save();
     LabLog.api("POST", `/operations/${op.id}/serials/${held.attempt}/transmitted`).catch(() => {});

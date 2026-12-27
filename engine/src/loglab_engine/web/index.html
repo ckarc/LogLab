@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/licenses.css">
   <link rel="stylesheet" href="/static/parks.css">
   <link rel="stylesheet" href="/static/picklist.css">
+  <link rel="stylesheet" href="/static/navigator.css">
   <link rel="stylesheet" href="/static/radio.css">
   <link rel="stylesheet" href="/static/agents.css">
   <link rel="stylesheet" href="/static/lab-stock.css">
@@ -31,12 +32,15 @@
   <script src="/static/picklist.js" defer></script>
   <script src="/static/overlay.js" defer></script>
   <script src="/static/serial.js" defer></script>
+  <script src="/static/navigator.js" defer></script>
+  <script src="/static/reports.js" defer></script>
   <script src="/static/overlay-editor.js" defer></script>
   <script src="/static/profile.js" defer></script>
   <script src="/static/stats.js" defer></script>
   <script src="/static/onair.js" defer></script>
   <script src="/static/objectives.js" defer></script>
   <script src="/static/radio.js" defer></script>
+  <script src="/static/keyed.js" defer></script>
   <script src="/static/agents.js" defer></script>
   <script src="/static/lab-stock.js" defer></script>
   <script src="/static/lab-profiles.js" defer></script>
@@ -85,7 +89,7 @@
       <p id="elsewhere" class="hint elsewhere" aria-live="polite" hidden></p>
       <div id="workspace" class="workspace">
       <section class="card module" data-module="entry">
-        <h2>New QSO <span class="hint">all times UTC</span> <span id="radio-label" class="radio-label" hidden></span></h2>
+        <h2><span id="entry-title">New QSO <span class="hint">all times UTC</span></span><span id="revise-what" aria-live="polite"></span> <span class="qso-nav"><button type="button" id="nav-older" class="small secondary" aria-label="Back to your last QSO, to fix it">◀</button><button type="button" id="nav-newer" class="small secondary" aria-label="Forward, and back to New QSO">▶</button></span> <span id="radio-label" class="radio-label" hidden></span></h2>
         <form id="entry" autocomplete="off">
           <div class="grid">
             <label class="wide">Call <span class="zero-field"><input name="CALL" required maxlength="20" autocapitalize="characters" spellcheck="false"><span class="zero-mirror" aria-hidden="true"></span></span></label>
@@ -113,6 +117,16 @@
             <button type="button" id="qrz-open" class="link qrz-open">QRZ.com</button>
           </div>
         </form>
+        <form id="revise" autocomplete="off" hidden>
+          <div class="grid"></div>
+          <div class="actions">
+            <button type="submit">Save change</button>
+            <button type="button" id="revise-cancel" class="secondary" title="Leave this QSO as it was (Esc)">Back to New QSO</button>
+            <span class="error" role="alert"></span>
+          </div>
+        </form>
+        <p id="nav-note" class="hint" aria-live="polite" hidden></p>
+        <p id="quit-note" class="hint" hidden>In Firefox on Linux, Ctrl+Q closes the browser. Use Page Up here to go back to your last QSO. To turn that key off, open about:config, find browser.quitShortcut.disabled and set it to true. <button type="button" id="quit-note-hide" class="link" tabindex="-1">Don't show again</button></p>
         <p id="dupe-note" class="dupe-note" aria-live="polite" hidden></p>
         <p id="stored" class="notice" hidden></p>
       </section>

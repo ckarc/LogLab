@@ -6,11 +6,13 @@
 from __future__ import annotations
 
 import json
+import re
 from importlib.resources import files
 
 import pytest
 
 from loglab_engine.contests import EVERYDAY, Overlay, OverlayError, overlay, overlays, parse
+from loglab_engine.rig import BANDS
 
 
 def test_the_shipped_overlays_are_everyday_then_the_field_days() -> None:
@@ -268,3 +270,24 @@ def test_the_pick_list_script_is_served() -> None:
     assert "/static/picklist.css" in page
     assert (web / "picklist.js").is_file()
     assert (web / "picklist.css").is_file()
+
+
+def test_the_qso_navigator_is_served() -> None:
+    """Stepping back to fix a QSO, and Space's reports, load from the Engine, with no internet."""
+    web = files("loglab_engine") / "web"
+    page = (web / "index.html").read_text(encoding="utf-8")
+    for name in ("navigator.js", "navigator.css", "reports.js", "keyed.js"):
+        assert f"/static/{name}" in page
+        assert (web / name).is_file()
+
+
+def test_typed_frequencies_use_the_engines_band_edges() -> None:
+    """A frequency typed in the Call box is put on the band the Engine would say."""
+    script = (files("loglab_engine") / "web" / "keyed.js").read_text(encoding="utf-8")
+    table = script.partition("const EDGES = {")[2].partition("};")[0]
+    edges = {
+        band: (round(float(low) * 1000), round(float(high) * 1000))
+        for band, low, high in re.findall(r'"([\d.]+c?m)": \[([\d.]+), ([\d.]+)\]', table)
+    }
+    assert edges == {b: (low, high) for b, low, high in BANDS if b in edges}
+    assert {"160m", "40m", "20m", "2m", "70cm"} <= edges.keys()
