@@ -128,5 +128,5 @@ def test_reading_zones_needs_view(
 
 def test_the_zone_maps_ship_with_the_engine(client: TestClient) -> None:
     """They draw with no internet connection (Principle V)."""
-    for path in ("zones.js", "zones.css", "maps/cq-zones.json", "maps/itu-zones.json"):
+    for path in ("maps.js", "maps.css", "maps/cq-zones.json", "maps/itu-zones.json"):
         assert client.get(f"/static/{path}").status_code == 200, path

@@ -140,6 +140,6 @@ def test_reading_sections_needs_view(
 
 def test_the_map_ships_with_the_engine(client: TestClient) -> None:
     """The page, its script and the map's shapes come from the Engine (Principle V)."""
-    assert client.get("/static/map.js").status_code == 200
-    assert client.get("/static/map.css").status_code == 200
+    assert client.get("/static/maps.js").status_code == 200
+    assert client.get("/static/maps.css").status_code == 200
     assert client.get("/static/maps/arrl-sections.json").status_code == 200

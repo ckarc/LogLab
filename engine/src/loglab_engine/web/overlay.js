@@ -146,7 +146,8 @@
     LabLog.setDefaultLayout(overlay.layout ? arrangement(overlay) : null);
     // New QSO offers only the bands and modes the operation takes.
     LabLog.entryChoices(operation?.bands || null, operation?.modes || null);
-    // The page shows the map this overlay calls for (app.js, map.js).
+    // The Map box opens on the map this overlay calls for (maps.js); serial.js
+    // shows the number to send when the operation numbers its QSOs.
     document.dispatchEvent(new CustomEvent("loglab:overlay-shown", { detail: { overlay, operation } }));
     showLoggingAs();
     renderMenu();

@@ -11,15 +11,15 @@ installed (``pip install shapely``)::
 
     python tools/build_world_map.py COUNTRIES.geojson
 
-Source (THIRD_PARTY_LICENSES.md): Natural Earth 1:110m admin-0 countries,
+Source (THIRD_PARTY_LICENSES.md): Natural Earth 1:50m admin-0 countries,
 public domain, from github.com/nvkelso/natural-earth-vector at commit
 ``ca96624a56bd078437bca8184e78163e5039ad19`` (``geojson/`` folder). Its
 SHA-256 is checked below.
 
 Shapes are kept in degrees, x the longitude and y the latitude negated (so it
-grows downward, as on screen). The page draws them in an equirectangular
-projection centred on the station's longitude, so paths seldom cross the
-map's edge. Antarctica is left out.
+grows downward, as on screen). The page projects them itself (Equal Earth,
+or azimuthal equidistant for beam headings), centred on the station, so
+paths seldom cross the map's edge. Antarctica is kept: the ITU zones reach it.
 """
 
 from __future__ import annotations
@@ -36,11 +36,10 @@ from shapely.geometry.base import BaseGeometry
 
 HERE: Final = Path(__file__).resolve().parent
 OUT: Final = HERE.parent / "src" / "loglab_engine" / "web" / "maps" / "world.json"
-SHA256: Final = "6866c877d39cba9c357620878839b336d569f8c662d3cfab4cb1dbe2d39c977f"
-TOLERANCE: Final = 0.15  # degrees
-GRID: Final = 0.1  # coordinates are rounded to this many degrees
-MIN_AREA: Final = 0.3  # islands smaller than this (square degrees) are left out
-SOUTH: Final = -60.0  # nothing south of this is drawn
+SHA256: Final = "3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb"
+TOLERANCE: Final = 0.06  # degrees
+GRID: Final = 0.05  # coordinates are rounded to this many degrees
+MIN_AREA: Final = 0.02  # islands smaller than this (square degrees) are left out
 
 
 def _rings(geometry: BaseGeometry) -> list[Polygon]:
@@ -71,7 +70,7 @@ def build(countries: Path) -> dict[str, object]:
     if digest != SHA256:
         sys.exit(f"{countries}: SHA-256 {digest} is not the pinned Natural Earth file")
     features: list[dict[str, dict[str, object]]] = json.loads(data)["features"]
-    kept = [f for f in features if f["properties"]["ADM0_A3"] != "ATA"]
+    kept = features
     geometries = [shape(f["geometry"]) for f in kept]
     simple = coverage_simplify(geometries, TOLERANCE)
     shapes = []
@@ -88,8 +87,7 @@ def build(countries: Path) -> dict[str, object]:
             )
     shapes.sort(key=lambda s: s["id"])
     return {
-        "source": "Natural Earth 1:110m admin-0 countries (public domain)",
-        "south": SOUTH,
+        "source": "Natural Earth 1:50m admin-0 countries (public domain)",
         "shapes": shapes,
     }
 

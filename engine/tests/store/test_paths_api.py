@@ -129,8 +129,8 @@ def test_reading_paths_needs_view(
 
 def test_the_world_map_ships_with_the_engine(client: TestClient) -> None:
     """Its script, style and shapes come from the Engine (Principle V)."""
-    assert client.get("/static/world.js").status_code == 200
-    assert client.get("/static/world.css").status_code == 200
+    assert client.get("/static/maps.js").status_code == 200
+    assert client.get("/static/maps.css").status_code == 200
     assert client.get("/static/maps/world.json").status_code == 200
 
 
