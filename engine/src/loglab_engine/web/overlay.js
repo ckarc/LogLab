@@ -98,20 +98,27 @@
     check();
   }
 
-  // Tab moves through New QSO's boxes in the overlay's order. The Store QSO
-  // button stays where it is drawn; when the overlay puts it after a box, Tab
-  // reaches it there, and goes on from it to the next box.
+  // Tab moves through New QSO's boxes in the overlay's order. When the
+  // overlay names the box the exchange ends in (store_after), Tab out of that
+  // box stores the QSO, and New QSO empties for the next one, as Enter does.
+  // Shift+Tab never stores. The Store QSO button stays where it is drawn;
+  // from it Tab goes on to the box after that one.
   let storeAfter = null;
   form.addEventListener("keydown", (event) => {
-    if (event.key !== "Tab" || !storeAfter || event.altKey || event.ctrlKey || event.metaKey) return;
+    if (event.key !== "Tab" || !storeAfter || event.altKey || event.ctrlKey || event.metaKey || event.isComposing) return;
     const store = form.querySelector("button[type=submit]");
     const boxes = [...form.querySelectorAll(".grid > label:not([hidden])")]
       .map((label) => label.querySelector("input[name], select[name]"))
       .filter(Boolean);
     const at = boxes.findIndex((input) => input.name === storeAfter);
     if (at < 0) return;
-    const order = [...boxes.slice(0, at + 1), store, ...boxes.slice(at + 1)];
+    if (!event.shiftKey && event.target === boxes[at]) {
+      event.preventDefault();
+      if (!store.disabled) form.requestSubmit(store);
+      return;
+    }
     if (at === boxes.length - 1) return; // already last: the page's own order
+    const order = [...boxes.slice(0, at + 1), store, ...boxes.slice(at + 1)];
     const here = order.indexOf(event.target);
     if (here < 0) return;
     // Past the last box Tab goes round to the first, not back to Store QSO.
@@ -532,14 +539,22 @@
     for (const type of ["input", "change"]) form[name].addEventListener(type, check);
   }
   for (const name of ["QSO_DATE", "TIME_ON"]) form[name].addEventListener("input", () => { timeTyped = true; });
-  // In a live overlay the QSO is stamped with the moment it is stored, unless
-  // the operator typed a time (logging a QSO made a few minutes ago).
-  form.addEventListener("submit", () => {
-    if (!overlay?.entry.live || timeTyped) return;
+  // Every QSO is stamped with the moment it is stored, in every overlay,
+  // unless the operator typed a date or time (logging a QSO made earlier).
+  // Until then the boxes keep up with the clock, so what they show is what
+  // will be stored.
+  function stampNow() {
+    if (timeTyped) return;
     const now = new Date().toISOString();
-    form.QSO_DATE.value = now.slice(0, 10);
-    form.TIME_ON.value = now.slice(11, 16).replace(":", "");
-  }, { capture: true });
+    const date = now.slice(0, 10);
+    const time = now.slice(11, 16).replace(":", "");
+    if (form.QSO_DATE.value !== date) form.QSO_DATE.value = date;
+    if (form.TIME_ON.value !== time) form.TIME_ON.value = time;
+  }
+  form.addEventListener("submit", stampNow, { capture: true });
+  setInterval(stampNow, 1000);
+  // Now puts a typed time back to the clock, and the boxes follow it again.
+  $("#now").addEventListener("click", () => { timeTyped = false; });
 
   // Another position may have set up or ended an operation since.
   $("#menu-open").addEventListener("click", () => { if (LabLog.session()) load(); });

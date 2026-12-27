@@ -136,9 +136,8 @@
 
       <fieldset>
         <legend>New QSO</legend>
-        <p class="hint">Tick the boxes New QSO asks for, and drag them into order. Tab moves through them in this order, and reaches the Store QSO button where you put it.</p>
+        <p class="hint">Tick the boxes New QSO asks for, and drag them into order. Tab moves through them in this order. When the Store QSO button sits right after a box, Tab out of that box stores the QSO (Shift+Tab does not).</p>
         <ol id="ov-fields" class="ov-fields"></ol>
-        <label class="inline"><input type="checkbox" name="live"> Stamp each QSO with the time it is stored, unless a time was typed</label>
       </fieldset>
 
       <fieldset>
@@ -254,7 +253,7 @@
   function openForm(o, copy) {
     draft = o ? plain(o) : {
       format: 1, id: "", name: "", summary: "",
-      entry: { fields: ["CALL", "BAND", "MODE", "FREQ", "QSO_DATE", "TIME_ON", "RST_SENT", "RST_RCVD", "COMMENT"], live: false },
+      entry: { fields: ["CALL", "BAND", "MODE", "FREQ", "QSO_DATE", "TIME_ON", "RST_SENT", "RST_RCVD", "COMMENT"] },
       layout: null, gota: false,
     };
     for (const key of ABOUT) delete draft[key];
@@ -295,7 +294,6 @@
     if (contest) contestDefaults();
     fillContest();
     fillFields();
-    form.live.checked = Boolean(draft.entry.live);
     fillStats();
     showLayout();
   }
@@ -597,7 +595,6 @@
       summary: form.summary.value.trim(),
       entry: {
         fields: [...$("#ov-fields", dialog).children].filter((li) => li.dataset.field && li.querySelector("input").checked).map((li) => li.dataset.field),
-        live: form.live.checked,
         store_after: storeAfter(),
       },
       layout: draft.layout,
@@ -706,7 +703,6 @@
   form.contest.addEventListener("change", () => {
     if (form.contest.checked) {
       contestDefaults();
-      if (!form.live.checked) form.live.checked = true;
     }
     fillContest();
     showStatChoices();

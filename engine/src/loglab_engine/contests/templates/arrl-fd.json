@@ -46,7 +46,7 @@
   },
   "entry": {
     "fields": ["CALL", "CLASS", "ARRL_SECT", "BAND", "MODE", "FREQ", "QSO_DATE", "TIME_ON", "COMMENT"],
-    "live": true
+    "store_after": "ARRL_SECT"
   },
   "layout": {
     "modules": [

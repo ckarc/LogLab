@@ -114,7 +114,7 @@
       "TIME_ON",
       "COMMENT"
     ],
-    "live": true
+    "store_after": "ARRL_SECT"
   },
   "layout": {
     "modules": [
