@@ -152,6 +152,9 @@
         "side": "right"
       },
       {
+        "id": "objectives"
+      },
+      {
         "id": "journal"
       },
       {
@@ -170,5 +173,20 @@
       "field:ARRL_SECT",
       "operator"
     ]
-  }
+  },
+  "objectives": [
+    {"key": "equipment_power", "name": "Operate station equipment on alternative power", "multiplier": 1, "rule": "All station equipment, including laptops, networking and accessories, on an alternative power source for the whole operating period."},
+    {"key": "all_power", "name": "Operate 100% on alternative power", "multiplier": 2, "earns": ["equipment_power"], "rule": "Everything on power not connected to the commercial grid for the whole operating period: station equipment, lights, HVAC and other appliances, and every battery recharged only from alternative power. Also earns the station equipment objective."},
+    {"key": "away", "name": "Operate away from home", "multiplier": 3, "rule": "Set up your field station more than half a mile from your home."},
+    {"key": "antennas", "name": "Deploy multiple antennas", "multiplier": 1, "rule": "Deploy two or more antennas not installed before the WFD set-up time, and make at least one contact on each. A multi-band antenna is one antenna."},
+    {"key": "sstv", "name": "Send and receive the WFD SSTV image", "multiplier": 2, "rule": "Send and receive the official WFD SSTV image and the WFD exchange with any station in a WFD QSO, and log it."},
+    {"key": "crossband", "name": "Make three contacts on a cross-band repeater", "multiplier": 3, "rule": "Set up a cross-band repeater during the setup period or event, on any two bands, and make three contacts through it that leave your site, with no one who operated at your site. Don't log these for WFD; they earn no QSO points."},
+    {"key": "winlink", "name": "Send and receive a Winlink email", "multiplier": 1, "rule": "Send and receive at least one email from a winlink.org address to any other address over amateur RF, within the operating period."},
+    {"key": "bulletin", "name": "Copy the WFD bulletin", "multiplier": 1, "rule": "Accurately copy the WFD Bulletin and submit your copy with your log."},
+    {"key": "six_bands", "name": "Three contacts on each of six bands", "multiplier": 6, "kind": "bands", "bands": 6, "qsos": 3, "rule": "Log at least three QSOs on at least six different bands. Any authorized band counts, not just HF."},
+    {"key": "twelve_bands", "name": "Three contacts on each of twelve bands", "multiplier": 6, "kind": "bands", "bands": 12, "qsos": 3, "rule": "Log at least three QSOs on at least twelve different bands. The six bands of the previous objective count toward this one."},
+    {"key": "modes", "name": "Use multiple modes", "multiplier": 2, "kind": "modes", "modes": 2, "rule": "Make at least one QSO in more than one of Phone, CW and Digital. All three earn no more than two."},
+    {"key": "qrp", "name": "Operate the event QRP", "multiplier": 4, "rule": "Every station in the operation uses 10 watts or less on Phone, or 5 watts or less on CW or Digital, for the entire time you operate."},
+    {"key": "six_hours", "name": "Operate six continuous hours", "multiplier": 2, "rule": "Be at the radio, monitoring and ready to answer, for six continuous hours during the event. It needn't be making contacts the whole time."}
+  ]
 }

@@ -84,6 +84,7 @@ from loglab_engine.contests import EVERYDAY, Earlier, Overlay, Worked, overlays,
 from loglab_engine.contests import check as contest_check
 from loglab_engine.contests.limits import band_of, mode_of, offered_bands, offered_modes
 from loglab_engine.contests.limits import outside as outside_limits
+from loglab_engine.contests.objectives import score as objective_score
 from loglab_engine.contests.overlay import Band, ModeName, StatId
 from loglab_engine.contests.stamp import OPERATION_FIELD, Station, stamp, stamp_fields
 from loglab_engine.contests.stats import Logged, operation_stats
@@ -172,6 +173,7 @@ from loglab_engine.store.lab_stock import (
 )
 from loglab_engine.store.licenses import COUNTRY, LicenseStore, Source
 from loglab_engine.store.lotw import BatchQso, LotwAccountStore, LotwBatch
+from loglab_engine.store.objective import ObjectiveStore
 from loglab_engine.store.operation import (
     Operation,
     OperationNotFoundError,
@@ -690,6 +692,80 @@ class OperationStatsOut(BaseModel):
     goal: int | None = None
 
 
+class ObjectiveOut(BaseModel):
+    """One objective of the operation's contest, and where it stands.
+
+    ``kind`` is ``bands`` or ``modes`` for an objective worked out from the
+    log, which nobody ticks, and ``claim`` for one the station claims.
+    ``how`` says why it is earned: from the ``log``, ``claimed``, or
+    ``earned_by`` another claimed objective (``by``); or ``not_yet``. For a
+    bands objective, ``bands_done`` are the bands with ``qsos`` counting
+    QSOs and ``bands_short`` the ones with some but fewer; for a modes
+    objective, ``groups`` are the mode groups worked. ``changed_by`` and
+    ``changed_at`` say who last changed a claim, and when.
+    """
+
+    key: str
+    name: str
+    rule: str
+    multiplier: int
+    kind: Literal["claim", "bands", "modes"]
+    earned: bool
+    how: Literal["log", "claimed", "earned_by", "not_yet"]
+    claimed: bool
+    by: str | None = None
+    bands: int | None = None
+    qsos: int | None = None
+    modes: int | None = None
+    bands_done: list[str] = []
+    bands_short: dict[str, int] = {}
+    groups: list[str] = []
+    changed_by: str | None = None
+    changed_at: datetime | None = None
+
+
+class ClaimChangeOut(BaseModel):
+    """One change to a claimed objective: who made it, and when."""
+
+    id: int
+    objective: str
+    name: str
+    claimed: bool
+    operator: str
+    at: datetime
+
+
+class ObjectivesOut(BaseModel):
+    """An operation's objectives and its score, for the Objectives box.
+
+    ``score`` is ``points`` x (``om`` + 1): the QSO points, the objective
+    multipliers of every objective earned added up, and 1 for taking part.
+    ``objectives`` is empty for a contest with none. ``may_change`` says
+    whether the signed-in operator may change the claims; the Engine checks
+    it again on every change.
+    """
+
+    operation: uuid.UUID
+    name: str
+    overlay_name: str
+    rules_url: str | None
+    now: datetime
+    points: int
+    om: int
+    score: int
+    earned: int
+    archived: bool
+    may_change: bool
+    objectives: list[ObjectiveOut]
+    history: list[ClaimChangeOut]
+
+
+class ClaimIn(_Strict):
+    """Claim an objective, or take the claim back."""
+
+    claimed: bool
+
+
 class BandModeCountOut(BaseModel):
     """The operator's QSOs on one band in one mode."""
 
@@ -1010,6 +1086,7 @@ ModuleId = Literal[
     "cqzones",
     "ituzones",
     "stats",
+    "objectives",
     "onair",
 ]
 # A column of a table: one of the fixed columns, or ``field:NAME`` for any ADIF field.
@@ -2690,6 +2767,131 @@ def operation_stats_out(
         p2p=stats.p2p,
         goal=found.program.goal if found is not None and found.program is not None else None,
     )
+
+
+def _objectives_out(conn: Conn, who: Actor, op: Operation) -> ObjectivesOut:
+    found = _find(conn, op.overlay, include_retired=True)
+    logged = [
+        Logged(
+            fields={f.name.upper(): f.value for f in reversed(v.record.fields)},
+            qso_start=v.qso_start,
+            operator=v.operator,
+        )
+        for v in LogStore(conn).operation_qsos(op.id)
+    ]
+    stats = operation_stats(
+        found,
+        logged,
+        starts_at=op.starts_at,
+        ends_at=op.ends_at,
+        now=datetime.now(UTC),
+        bands=op.bands,
+        modes=op.modes,
+    )
+    store = ObjectiveStore(conn)
+    current = store.current(op.id)
+    names = {o.key: o.name for o in found.objectives} if found is not None else {}
+    points = stats.score or 0
+    progress = (
+        objective_score(
+            found,
+            points=points,
+            by_band_mode=stats.by_band_mode,
+            claimed={k for k, c in current.items() if c.claimed},
+        )
+        if found is not None
+        else None
+    )
+    try:
+        _may_change(conn, who, op)
+        may = op.archived_at is None
+    except NotAuthorizedError:
+        may = False
+    out: list[ObjectiveOut] = []
+    for p in progress.objectives if progress is not None else ():
+        o, last = p.objective, current.get(p.objective.key)
+        out.append(
+            ObjectiveOut(
+                key=o.key,
+                name=o.name,
+                rule=o.rule,
+                multiplier=o.multiplier,
+                kind=o.kind,
+                earned=p.earned,
+                how=p.how,
+                claimed=p.claimed,
+                by=p.by,
+                bands=o.bands,
+                qsos=o.qsos,
+                modes=o.modes,
+                bands_done=list(p.bands),
+                bands_short=dict(p.short),
+                groups=list(p.groups),
+                changed_by=last.operator if last is not None and o.kind == "claim" else None,
+                changed_at=last.at if last is not None and o.kind == "claim" else None,
+            )
+        )
+    return ObjectivesOut(
+        operation=op.id,
+        name=op.name,
+        overlay_name=found.name if found is not None else op.overlay,
+        rules_url=found.rules.url if found is not None and found.rules is not None else None,
+        now=stats.now,
+        points=points,
+        om=progress.om if progress is not None else 0,
+        score=progress.total if progress is not None else points,
+        earned=progress.earned if progress is not None else 0,
+        archived=op.archived_at is not None,
+        may_change=may,
+        objectives=out,
+        history=[
+            ClaimChangeOut(
+                id=c.id,
+                objective=c.objective,
+                name=names.get(c.objective, c.objective),
+                claimed=c.claimed,
+                operator=c.operator,
+                at=c.at,
+            )
+            for c in store.history(op.id)
+        ],
+    )
+
+
+@api.get("/operations/{operation_id}/objectives")
+def operation_objectives(operation_id: uuid.UUID, who: Signed, conn: Conn) -> ObjectivesOut:
+    """An operation's objectives and its score: QSO points x (objective multipliers + 1).
+
+    Objectives about bands and modes are worked out from the log; the rest
+    are what the station claims, shared by the whole team (Principle II).
+    """
+    _require(conn, who, Permission.VIEW)
+    return _objectives_out(conn, who, OperationStore(conn).get(operation_id))
+
+
+@api.put("/operations/{operation_id}/objectives/{objective}")
+def claim_objective(
+    operation_id: uuid.UUID, objective: str, body: ClaimIn, who: Signed, conn: Conn
+) -> ObjectivesOut:
+    """Claim one of the operation's objectives, or take the claim back.
+
+    Only an administrator, or the operator whose own call the operation is
+    under, may (the database checks it too). An objective worked out from
+    the log can't be claimed. Every change is kept, with who made it.
+    """
+    op = OperationStore(conn).get(operation_id)
+    _may_change(conn, who, op)
+    found = _find(conn, op.overlay, include_retired=True)
+    wanted = found.objective(objective) if found is not None else None
+    if wanted is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, f"{op.name} has no objective {objective}")
+    if wanted.kind != "claim":
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{wanted.name} is worked out from the log, so it can't be ticked",
+        )
+    ObjectiveStore(conn).change(who, op.id, wanted.key, claimed=body.claimed)
+    return _objectives_out(conn, who, op)
 
 
 @api.get("/stats/personal")

@@ -518,6 +518,49 @@ class Program(_Strict):
     goal: Annotated[int, Field(ge=1, le=1000)]
 
 
+ObjectiveKind = Literal["claim", "bands", "modes"]
+MAX_OBJECTIVES: Final = 30
+
+
+class Objective(_Strict):
+    """One objective of a contest that scores by objectives, like Winter Field Day's.
+
+    Each earned objective adds its ``multiplier`` to the objective multiplier
+    (OM), and the score is the QSO points times OM + 1. A ``bands`` objective
+    is earned from the log: at least ``qsos`` counting QSOs on each of at
+    least ``bands`` bands (a satellite QSO counts on no band here). A
+    ``modes`` objective is earned from the log too: counting QSOs in at least
+    ``modes`` mode groups. Nobody ticks those. A ``claim`` is something the
+    log can't show, like operating away from home, so the station says it
+    earned it; earning it also earns the claims it names in ``earns``, like
+    Winter Field Day's 100% alternative power, which earns the station
+    equipment objective too. ``rule`` is the rule's own wording, shortened.
+    """
+
+    key: Key
+    name: Annotated[str, StringConstraints(min_length=1, max_length=80)]
+    rule: Text
+    multiplier: Annotated[int, Field(ge=1, le=100)]
+    kind: ObjectiveKind = "claim"
+    bands: Annotated[int, Field(ge=1, le=40)] | None = None
+    qsos: Annotated[int, Field(ge=1, le=1000)] | None = None
+    modes: Annotated[int, Field(ge=2, le=3)] | None = None
+    earns: Annotated[tuple[Key, ...], Field(max_length=5)] = ()
+
+    @model_validator(mode="after")
+    def _whole(self) -> Self:
+        if (self.kind == "bands") != (self.bands is not None and self.qsos is not None):
+            msg = f"{self.key}: a bands objective, and only it, gives its bands and QSOs per band"
+            raise ValueError(msg)
+        if (self.kind == "modes") != (self.modes is not None):
+            msg = f"{self.key}: a modes objective, and only it, gives how many mode groups"
+            raise ValueError(msg)
+        if self.earns and self.kind != "claim":
+            msg = f"{self.key}: only a claimed objective earns others"
+            raise ValueError(msg)
+        return self
+
+
 class Overlay(_Strict):
     """One operation overlay.
 
@@ -543,6 +586,25 @@ class Overlay(_Strict):
     gota: bool = False
     stats: Stats | None = None
     program: Program | None = None
+    objectives: Annotated[tuple[Objective, ...], Field(max_length=MAX_OBJECTIVES)] = ()
+
+    @model_validator(mode="after")
+    def _objectives(self) -> Self:
+        if not self.objectives:
+            return self
+        if self.contest_id is None or self.stats is None or not self.stats.points:
+            msg = "objectives belong to a contest overlay whose stats give QSO points"
+            raise ValueError(msg)
+        keys = [o.key for o in self.objectives]
+        if len(keys) != len(set(keys)):
+            msg = "each objective needs its own key"
+            raise ValueError(msg)
+        claims = {o.key for o in self.objectives if o.kind == "claim"}
+        for o in self.objectives:
+            if not set(o.earns) <= claims - {o.key}:
+                msg = f"{o.key}: earns names only other claimed objectives"
+                raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _contest_is_whole(self) -> Self:
@@ -580,6 +642,10 @@ class Overlay(_Strict):
             msg = "only a program overlay checks dupes by day or by park"
             raise ValueError(msg)
         return self
+
+    def objective(self, key: str) -> Objective | None:
+        """The objective with ``key``, or ``None``."""
+        return next((o for o in self.objectives if o.key == key), None)
 
     @property
     def is_contest(self) -> bool:

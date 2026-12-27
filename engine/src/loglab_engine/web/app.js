@@ -27,20 +27,21 @@
 
   const MODULES = {
     entry: "New QSO", profile: "Station profile", log: "Log",
-    map: "Map", stats: "Operation stats", onair: "On air",
+    map: "Map", stats: "Operation stats", objectives: "Objectives", onair: "On air",
   };
   // Neither the journal nor a QSO's detail is a box. The journal pops up over
   // the corner of the page whenever a QSO is not logged yet, and stays until
   // it is (Principle XV); a QSO's detail opens over the page from the pencil
   // at the end of its Log row.
-  const HIDEABLE = new Set(["entry", "profile", "log", "map", "stats", "onair"]);
+  const HIDEABLE = new Set(["entry", "profile", "log", "map", "stats", "objectives", "onair"]);
   // Boxes each operator turns on for themselves, from the "Show" buttons:
   // they start out hidden unless an overlay's layout shows them.
-  const START_HIDDEN = new Set(["stats", "onair"]);
+  const START_HIDDEN = new Set(["stats", "objectives", "onair"]);
   // Where a box added since the operator saved their layout first appears:
   // the station profile goes beside New QSO, the box it follows.
   const JOINS = {
     profile: { after: "entry", width: "full", side: "left" },
+    objectives: { after: "stats", width: "full", side: "left" },
   };
   // The world, section and zone maps were once boxes of their own; they are
   // tabs of the one Map box now (maps.js). A layout saved before, or an
@@ -92,7 +93,7 @@
   // full width, for a second screen or a bookmark. The journal still shows
   // when a QSO is waiting (Principle XV), and a QSO opened from the log
   // still opens its detail. The operator's saved layout is left alone.
-  const POPPABLE = ["entry", "profile", "log", "map", "stats", "onair"];
+  const POPPABLE = ["entry", "profile", "log", "map", "stats", "objectives", "onair"];
   const SOLO = (() => {
     const id = new URLSearchParams(location.search).get("module");
     if (MAP_BOXES.has(id)) return "map"; // a bookmark of an old map box (maps.js opens its tab)

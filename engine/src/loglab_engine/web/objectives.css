@@ -1,0 +1,35 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The Objectives box: the score's tiles (stats.css), the lock bar, and one
+   row per objective, in the page's glass colours. */
+
+.objectives-formula { margin: 0 0 10px; font-variant-numeric: tabular-nums; font-weight: 600; }
+.objectives-lock { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 8px; }
+.objectives-open { color: var(--danger); font-weight: 600; }
+
+.objectives-list { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 4px; }
+.objective {
+  display: grid;
+  grid-template-columns: 26px 1fr auto;
+  align-items: start;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  border: 1px solid var(--glass-line);
+  background: var(--field);
+}
+.objective.earned { border-color: var(--ok); }
+.objective-mark { display: flex; justify-content: center; padding-top: 2px; }
+.objective-mark input:disabled { cursor: not-allowed; }
+.objective-auto { font-weight: 700; color: var(--muted); }
+.objective.earned .objective-auto { color: var(--ok); }
+.objective-text { display: flex; flex-direction: column; min-width: 0; }
+.objective-name { font-weight: 600; }
+.objective-rule, .objective-note { font-size: 12px; }
+.objective-om { font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--muted); }
+.objective.earned .objective-om { color: var(--ok); }
+
+.objectives-history summary { cursor: pointer; font-size: 13px; color: var(--muted); }
+.objectives-history ul { margin: 6px 0 0; padding-left: 18px; font-size: 13px; font-variant-numeric: tabular-nums; }
+.objectives-history li { margin: 2px 0; }
