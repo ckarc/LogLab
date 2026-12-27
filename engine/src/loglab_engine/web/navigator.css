@@ -1,0 +1,15 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The QSO navigator (navigator.js): the arrows in New QSO's title, and the
+   form that takes New QSO's place while a logged QSO is being changed. */
+
+.qso-nav { display: inline-flex; gap: 4px; align-self: center; }
+.qso-nav button { padding: 3px 10px; font-size: 12px; line-height: 1.4; }
+
+/* A tinted box and a coloured edge, so changing an old QSO never looks like
+   making a new one. */
+.module.revising { background: var(--notice); border-color: var(--notice-edge); box-shadow: var(--shadow), 0 0 0 2px var(--notice-edge); }
+.revising #entry, .revising #dupe-note, .revising #entry-title, .revising #radio-label { display: none; }
+.module:not(.revising) #revise-what { display: none; }
+#nav-note, #quit-note { margin: 10px 0 0; }

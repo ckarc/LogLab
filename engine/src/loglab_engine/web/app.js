@@ -203,6 +203,10 @@
     entryChoices: (bands, modes) => entryChoices(bands, modes),
     usualBands: BANDS,
     usualModes: MODES,
+    // For the form that changes a logged QSO in New QSO's place (navigator.js).
+    submodeOf: SUBMODE_OF,
+    typeCapitals: (form) => entryCapitals(form),
+    showCallZeros: (input) => showCallZeros(input),
   });
 
   function describe(data) {
