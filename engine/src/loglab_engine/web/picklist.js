@@ -140,7 +140,16 @@
       if (!value || source.valid(value)) return null;
       const fits = source.possible(value);
       if (fits.length === 1) return fits[0].code;
-      return fits.length ? false : null;
+      if (!fits.length) return null;
+      // A whole name wins over names that only hold it: KANSAS is KS, not
+      // ARKANSAS; VIRGINIA is VA, not WEST VIRGINIA. So does the one name or
+      // code that starts with what was typed (KANS is KS).
+      const name = (f) => f.name.toUpperCase();
+      const whole = fits.filter((f) => name(f) === value);
+      if (whole.length === 1) return whole[0].code;
+      const starts = fits.filter((f) => f.code.startsWith(value) || name(f).startsWith(value));
+      if (starts.length === 1) return starts[0].code;
+      return false;
     };
 
     // New QSO empties its boxes after each QSO without an input event.

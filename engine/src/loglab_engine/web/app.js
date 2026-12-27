@@ -1926,12 +1926,36 @@
     mirror.scrollLeft = input.scrollLeft;
   }
 
+  // Every typed box on New QSO shows capitals as you type, whatever the
+  // Caps Lock key says, and what is stored is what is shown (entryFields).
+  // The box itself holds capitals, so the dupe check, the section list and
+  // everything else see them too; the cursor stays where it was. A value
+  // filled in from elsewhere (a callbook lookup) shows in capitals through
+  // the style sheet, and is stored in capitals. ADIF reads grid squares
+  // without regard to case (ADIF 3.1.6, data type GridSquare).
+  const CAPITAL_TYPES = new Set(["text", "search"]);
+  function entryCapitals(form) {
+    form.addEventListener("input", (event) => {
+      const box = event.target;
+      if (box.tagName !== "INPUT" || !CAPITAL_TYPES.has(box.type) || event.isComposing) return;
+      const typed = box.value;
+      const upper = typed.toUpperCase();
+      if (upper === typed) return;
+      const { selectionStart: start, selectionEnd: end, selectionDirection: direction } = box;
+      box.value = upper;
+      // A letter that grows in capitals (ß to SS) moves the cursor to the end; any other stays put.
+      if (upper.length === typed.length && start !== null) box.setSelectionRange(start, end, direction);
+    }, { capture: true }); // before the box's own listeners, so they see capitals
+  }
+
   function entryFields(form) {
     const fields = [];
     const add = (name, value) => {
       // A box the operator's overlay leaves out is not sent (overlay.js).
       if (form[name] && form[name].closest("label").hidden) return;
-      const text = value.trim();
+      // Every box shows capitals (entryCapitals), and stores what it shows.
+      // The band is the one exception: ADIF bands are lower case, like 20m.
+      const text = name === "BAND" ? value.trim() : value.trim().toUpperCase();
       if (text) fields.push({ name, value: text, type: null });
     };
     add("CALL", form.CALL.value.toUpperCase());
@@ -2736,6 +2760,7 @@
       saveLayout();
     });
     $("#entry").addEventListener("submit", storeQso);
+    entryCapitals($("#entry"));
     // A date box is one Tab stop, not three: the browser stops on month, day
     // and year in turn, so Tab (or Shift+Tab) leaves it at once. Typing the
     // date and its calendar still work. New QSO's own Tab order (overlay.js)
