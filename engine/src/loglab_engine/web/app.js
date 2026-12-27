@@ -69,6 +69,7 @@
     auto_expand: ["stats", "profile", "onair"],
     distance_unit: "mi",
     log_mine: true,
+    stats_mine: false,
   });
   // Panels: parts of a module the operator places above, below, or beside
   // the module's main content, the way boxes are placed on the page. Each
@@ -445,7 +446,8 @@
       : ["stats", "profile", "onair"];
     const distance_unit = saved && saved.distance_unit === "km" ? "km" : "mi";
     const log_mine = !(saved && saved.log_mine === false);
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine };
+    const stats_mine = Boolean(saved && saved.stats_mine === true);
+    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine };
   }
 
   function applyTheme(theme) {
@@ -2729,7 +2731,7 @@
       // Panels go back to their places with the boxes.
       // An overlay's own layout is its starting point (overlay.js).
       const base = normalize(overlayDefault || DEFAULT_LAYOUT);
-      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine };
+      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine };
       applyLayout();
       saveLayout();
     });

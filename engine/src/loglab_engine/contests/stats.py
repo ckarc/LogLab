@@ -3,6 +3,11 @@
 
 """Operation stats: how the whole group is doing in an operation, like Field Day.
 
+The same stats can be narrowed to one operator ("Me" rather than "Team"):
+then only that operator's QSOs are counted, but the team's QSOs still decide
+what is a dupe, since the contest scores the whole team's log. One of their
+QSOs that repeats a teammate's earlier contact is a dupe.
+
 The Engine works these out from the log (Principles I and II), so every
 operating position shows the same numbers. What counts, what is a dupe, and
 what a QSO is worth come from the overlay's data (Principle III). Everything
@@ -178,6 +183,7 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
     now: datetime,
     bands: tuple[str, ...] | None = None,
     modes: tuple[str, ...] | None = None,
+    only: str | None = None,
 ) -> Stats:
     """Work out an operation's stats from its QSOs, oldest first.
 
@@ -185,6 +191,10 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
     and nothing is a dupe or scores. A QSO on a band or mode the operation
     no longer takes (``bands``, ``modes``: its picks were narrowed after it
     was logged) is not counted.
+
+    With ``only`` (a callsign), only that operator's QSOs are counted: their
+    ``OPERATOR``, else who logged them. Everyone's QSOs still decide what
+    is a dupe, as the dupe check does.
     """
     stats = overlay.stats if overlay is not None else None
     points = {str(k): v for k, v in (stats.points or {}).items()} if stats is not None else {}
@@ -205,33 +215,38 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
     p2p_by: Counter[tuple[str, str, date]] = Counter()
     p2p = 0
     score = 0
+    me = only.strip().upper() if only is not None else None
     for q in qsos:
-        total += 1
-        who = _get(q.fields, "OPERATOR") or q.operator.upper()
-        op = operators.setdefault(who, OperatorStats(who))
-        op.qsos += 1
-        if q.qso_start is not None:
-            made.append(q.qso_start)
-            if now - HOUR < q.qso_start <= now:
-                last_hour += 1
-                op.last_hour += 1
-            if now - RATE_WINDOW < q.qso_start <= now:
-                last_10 += 1
+        who = _get(q.fields, "OPERATOR") or q.operator.strip().upper()
+        # Someone else's QSO, with "Me" picked: not counted, but it may make
+        # one of mine a dupe, so it still goes through the dupe test.
+        counts = me is None or who == me
+        op = operators.setdefault(who, OperatorStats(who)) if counts else OperatorStats(who)
+        if counts:
+            total += 1
+            op.qsos += 1
+            if q.qso_start is not None:
+                made.append(q.qso_start)
+                if now - HOUR < q.qso_start <= now:
+                    last_hour += 1
+                    op.last_hour += 1
+                if now - RATE_WINDOW < q.qso_start <= now:
+                    last_10 += 1
         if q.qso_start is not None and not (
             (starts_at is None or q.qso_start >= starts_at)
             and (ends_at is None or q.qso_start <= ends_at)
         ):
-            outside += 1
+            outside += int(counts)
             continue
         if outside_limits(q.fields, bands, modes, overlay) is not None:
-            not_counted += 1
+            not_counted += int(counts)
             continue
         band: str | None
         group: str | None
         if contest and overlay is not None:
             band, group = classify(overlay, q.fields)
             if band is None or group is None:
-                not_counted += 1
+                not_counted += int(counts)
                 continue
         else:
             band, group = _get(q.fields, "BAND").lower() or "?", _get(q.fields, "MODE") or "?"
@@ -251,9 +266,11 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
                 *park_key(q.fields, per),
             )
             if key in seen:
-                dupes += 1
+                dupes += int(counts)
                 continue
             seen.add(key)
+        if not counts:
+            continue
         by_band_mode[(band, group)] += 1
         by_mode[group] += 1
         if program is not None and q.qso_start is not None:
