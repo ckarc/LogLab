@@ -1105,6 +1105,9 @@ class OverlayArrangement(_Strict):
     tables: dict[TableId, TableLayout] = Field(default_factory=dict)
 
 
+# The most QSOs the Log may show before its bar; past that, lock it open.
+MAX_LOG_ROWS = 100
+
 # The boxes whose growing part folds under a bar, and may be locked open.
 ExpandableId = Literal["stats", "profile", "log", "onair"]
 
@@ -1127,7 +1130,8 @@ class Layout(_Strict):
     where it is not the one the overlay starts on. ``map_look`` is how the
     maps are drawn, dark or light, whatever the page's theme.
     ``log_mine`` is whether the Log, in an operation, shows only the
-    operator's own QSOs rather than everyone's.
+    operator's own QSOs rather than everyone's. ``log_rows`` is how many
+    QSOs the Log shows before its bar (the bar opens the rest).
     ``bio_open`` is whether the station profile shows a biography opened
     (closed until the operator opens one). ``stats_open`` is whether the
     Operation stats box shows its hourly chart and tables unfolded (folded
@@ -1161,6 +1165,7 @@ class Layout(_Strict):
         default_factory=_auto_expand
     )
     log_mine: bool = True
+    log_rows: Annotated[int, Field(ge=1, le=MAX_LOG_ROWS)] = 10
     distance_unit: Literal["mi", "km"] = "mi"
 
     @model_validator(mode="after")
