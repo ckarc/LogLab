@@ -127,7 +127,7 @@
     return { modules, tables: { log: { columns: [...o.layout.log_columns], sort: "entered", descending: true } } };
   }
 
-  // The operation and the call QSOs are made as, beside New QSO's title.
+  // The operation and the call QSOs are made as, in the middle of the top bar.
   function showLoggingAs() {
     const name = $("#overlay-name");
     const gota = Boolean(LabLog.layout().operation?.gota && operation?.gota_call);

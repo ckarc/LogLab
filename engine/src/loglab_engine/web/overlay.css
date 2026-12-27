@@ -1,10 +1,23 @@
 /* SPDX-FileCopyrightText: 2026 LabLog contributors */
 /* SPDX-License-Identifier: AGPL-3.0-only */
 
-/* Operation overlays: the operation's name on New QSO, the dupe warning, the set-up dialog, and an operation's count in the Log. */
+/* Operation overlays: the operation's name in the top bar, the dupe warning, the set-up dialog, and an operation's count in the Log. */
 
+/* The operation's name and countdown sit in the middle of the top bar,
+   whatever is to their left and right. */
+.bar-op {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: 50%;
+  display: flex;
+  align-items: center;
+  white-space: nowrap;
+}
 .overlay-name {
-  margin-left: 6px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
   padding: 2px 10px;
   font-size: 12px;
   font-weight: 600;
@@ -12,8 +25,13 @@
   border: 1px solid var(--accent);
   border-radius: 999px;
 }
-.op-countdown { margin-left: 4px; font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
+.op-countdown { margin-left: 8px; flex: none; font-size: 12px; font-weight: 600; color: var(--muted); font-variant-numeric: tabular-nums; }
 .op-countdown.soon { color: var(--danger); }
+/* On a phone the top bar is too narrow to centre over: the name follows
+   LabLog and Menu moves to the right. */
+@media (max-width: 560px) {
+  .bar-op { position: static; transform: none; max-width: none; min-width: 0; }
+}
 .dupe-note { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
 .dupe-note.warn {
   padding: 8px 12px;
