@@ -143,6 +143,7 @@
         input.title = `${part.label}: ${part.hint}`;
       }
     }
+    showPicklists();
     LabLog.setDefaultLayout(overlay.layout ? arrangement(overlay) : null);
     // New QSO offers only the bands and modes the operation takes.
     LabLog.entryChoices(operation?.bands || null, operation?.modes || null);
@@ -155,6 +156,46 @@
     clearNote();
     check();
   }
+
+  // New QSO's exchange boxes with a fixed set of values (a section, Winter
+  // Field Day's class) are pick lists in entry mode: typing the code and Tab
+  // goes on as fast as ever, and typing a name finds the code (picklist.js).
+  // A box keeps its pick list across overlays; only what it offers changes.
+  const entryPicks = new Map(); // input -> pick list control
+  let shownFor = 0;
+  function showPicklists() {
+    const Picklist = window.LabLogPicklist;
+    const ask = ++shownFor;
+    const wanted = new Map();
+    for (const part of overlay.exchange?.received || []) {
+      const input = form[part.box || part.field];
+      if (input && input.tagName === "INPUT" && (part.sections || part.choices?.length)) wanted.set(input, part);
+    }
+    for (const [input, control] of entryPicks) if (!wanted.has(input)) control.set(null);
+    for (const [input, part] of wanted) {
+      Picklist.forPart(part).then((source) => {
+        if (ask !== shownFor || !input.isConnected) return; // another overlay since
+        const control = entryPicks.get(input);
+        if (control) control.set(source);
+        else {
+          // A name typed to search is longer than a code; the code is what's stored.
+          input.maxLength = Math.max(input.maxLength, 30);
+          entryPicks.set(input, Picklist.attach(input, source, { entry: true }));
+        }
+      }, () => {});
+    }
+  }
+  // The Map box fills a box this way when one of its areas is clicked.
+  window.LabLogEntryPick = Object.freeze({
+    put(input, code) {
+      const control = entryPicks.get(input);
+      if (control) control.put(code);
+      else {
+        input.value = code;
+        input.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    },
+  });
 
   // Tab moves through New QSO's boxes in the overlay's order. When the
   // overlay names the box the exchange ends in (store_after), Tab out of that
@@ -647,20 +688,13 @@
   }
 
   // A part with a fixed set of values (sections, or the overlay's own
-  // choices) is a pick list that offers only those values.
-  let sectionList = null;
+  // choices) is a pick list that offers only those values. If the list
+  // can't be loaded, the box stays plain, and the Engine checks the value.
   function pickFrom(part, input) {
     const Picklist = window.LabLogPicklist;
-    if (part.sections) {
-      const named = new Map((part.choices || []).map((c) => [c.code, c.name]));
-      const also = (part.also || []).map((code) => ({ code, name: named.get(code) || code }));
-      sectionList ||= LabLog.api("GET", "/sections").then((r) => r.sections.map((s) => ({ code: s.code, name: s.name })));
-      sectionList.then((sections) => {
-        if (input.isConnected) Picklist.attach(input, Picklist.fixed([...sections, ...also]));
-      }, () => { sectionList = null; }); // can't load the list: the box stays plain, and the Engine checks
-    } else if (part.choices?.length) {
-      Picklist.attach(input, part.counted ? Picklist.counted(part.choices) : Picklist.fixed(part.choices));
-    }
+    Picklist.forPart(part).then((source) => {
+      if (source && input.isConnected) Picklist.attach(input, source);
+    }, () => {});
   }
 
   async function saveSetup(event, ended = false) {
