@@ -601,7 +601,7 @@
     const boxes = layout.modules.filter(shown).map((m) => moduleEl(m.id));
     // Measure every box at its own height first: a box stretched last time
     // must not keep its stretch once the box beside it gets shorter.
-    for (const el of boxes) el.style.alignSelf = "";
+    for (const el of boxes) el.style.minHeight = "";
     const placed = [];
     const heights = new Array(TRACKS).fill(0);
     for (const m of layout.modules) {
@@ -615,10 +615,13 @@
       for (let t = from; t < to; t += 1) heights[t] = top + tall + GAP;
     }
     lineUpBottoms(placed);
-    // Each box fills its rows exactly, so bottoms meet to the pixel.
+    // Each box is at least as tall as its rows, so bottoms meet to the
+    // pixel. A minimum, never a fixed height: when what is inside grows
+    // (stats arrive, a QSO opens), the box grows with it, and that change
+    // places every box again.
     for (const p of placed) {
       p.el.style.gridRow = `${p.top + 1} / span ${p.tall}`;
-      p.el.style.alignSelf = "stretch";
+      p.el.style.minHeight = `${p.tall}px`;
     }
   }
 
@@ -655,8 +658,38 @@
   // changes; place them again each time, once per frame at most.
   let packing = 0;
   const repack = () => {
-    if (!packing) packing = requestAnimationFrame(() => { packing = 0; pack(); });
+    if (!packing) packing = requestAnimationFrame(() => { packing = 0; pack(); checkPlaces(); });
   };
+
+  // After each placing, make sure no box covers another and none is cut
+  // short of what is inside it. Should one ever be, say which in the
+  // browser's console and place the boxes again (a few times at most).
+  let replaced = 0;
+  function layoutProblems() {
+    const problems = [];
+    const boxes = layout.modules.filter(shown).map((m) => [m.id, moduleEl(m.id)]);
+    for (const [id, el] of boxes) {
+      if (el.scrollHeight > el.clientHeight + 1) problems.push(`${id} is shorter than what is inside it`);
+    }
+    const rects = boxes.map(([id, el]) => [id, el.getBoundingClientRect()]);
+    for (let i = 0; i < rects.length; i += 1) {
+      for (let j = i + 1; j < rects.length; j += 1) {
+        const [a, ra] = rects[i];
+        const [b, rb] = rects[j];
+        const across = Math.min(ra.right, rb.right) - Math.max(ra.left, rb.left);
+        const down = Math.min(ra.bottom, rb.bottom) - Math.max(ra.top, rb.top);
+        if (across > 1 && down > 1) problems.push(`${a} and ${b} overlap`);
+      }
+    }
+    return problems;
+  }
+  function checkPlaces() {
+    const problems = layoutProblems();
+    document.body.dataset.layoutProblems = String(problems.length);
+    if (!problems.length) { replaced = 0; return; }
+    console.warn(`LabLog layout: ${problems.join("; ")}`);
+    if (replaced < 3) { replaced += 1; repack(); }
+  }
   const sizes = new ResizeObserver(repack);
   sizes.observe($("#workspace"));
 
@@ -1234,8 +1267,23 @@
       box.prepend(head);
       // These boxes come and go; place the rest around them each time.
       new MutationObserver(() => applyLayout()).observe(box, { attributes: true, attributeFilter: ["hidden"] });
-      sizes.observe(box);
+      // A box held at a minimum height does not change size when what is
+      // inside it shrinks, so watch what is inside too.
+      watchInside(box);
     }
+  }
+
+  // Watch a box and each thing directly inside it, including ones added
+  // later, so any change in height places the boxes again.
+  function watchInside(box) {
+    sizes.observe(box);
+    for (const child of box.children) sizes.observe(child);
+    new MutationObserver((changes) => {
+      for (const change of changes) {
+        for (const node of change.addedNodes) if (node instanceof Element) sizes.observe(node);
+      }
+      repack();
+    }).observe(box, { childList: true });
   }
 
   // A box in a window of its own, to drag onto a second screen. Where the
