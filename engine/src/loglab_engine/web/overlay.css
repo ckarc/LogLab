@@ -101,6 +101,14 @@
 .op-hours { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 10px; }
 .op-hours > label { margin-bottom: 12px; }
 #op-period, #op-when { margin: 0 0 12px; }
+.op-limit { margin: 0 0 12px; padding: 6px 10px 8px; border: 1px solid var(--glass-line); border-radius: 10px; }
+.op-limit legend { font-weight: 600; padding: 0 4px; }
+.op-limit-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(92px, 1fr)); gap: 2px 8px; }
+.op-limit-grid > label { margin: 0; }
+.op-limit details { margin-top: 4px; }
+.op-limit summary { cursor: pointer; font-size: 14px; }
+.op-limit-buttons { display: flex; gap: 6px; margin-top: 6px; }
+.op-limit-buttons button { padding: 2px 10px; font-size: 13px; }
 #op-when.warn { color: var(--danger); font-weight: 600; }
 .log-operation { width: auto; flex: 0 1 260px; }
 .op-tally { margin: 0 0 12px; font-size: 14px; }

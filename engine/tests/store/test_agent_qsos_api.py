@@ -173,3 +173,19 @@ def test_only_an_agent_with_a_key_can_send(client: TestClient, shack: Actor) -> 
     browser = _sign_in(client, "K9KSU", ADMIN_SECRET, "fd-1")
     assert _send(client, browser).status_code == 401
     assert _send(client, {}).status_code == 401
+
+
+def test_a_program_qso_off_the_operations_bands_and_modes_is_refused(
+    client: TestClient, agent: dict[str, str], shack: Actor, conn: psycopg.Connection[TupleRow]
+) -> None:
+    """Refused for good (4xx), so the Agent keeps it in its refused file to fix and import."""
+    del shack
+    headers = _sign_in(client, "K9KSU", ADMIN_SECRET, "fd-1")
+    body = {"overlay": "everyday", "name": "CW night", "station_call": "W0CK", "modes": ["CW"]}
+    op = client.post("/api/v1/operations", headers=headers, json=body).json()
+    layout = {"modules": [{"id": "entry"}], "operation": {"id": op["id"], "gota": False}}
+    assert client.put("/api/v1/layout", headers=headers, json=layout).status_code == 200
+    refused = _send(client, agent)
+    assert refused.status_code == 409
+    assert "FT8 is not one of its modes" in refused.json()["detail"]
+    assert LogStore(conn).find(limit=5) == ()

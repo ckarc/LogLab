@@ -2,13 +2,13 @@
   "format": 1,
   "id": "wfd",
   "name": "Winter Field Day",
-  "summary": "Exchange your category and class (like 2O) and ARRL or RAC section. Each station counts once per band and mode (CW, Phone, Digital). No FT8, FT4 or other WSJT modes.",
+  "summary": "Exchange your category and class (like 2O) and ARRL or RAC section. Each station counts once per band and mode (CW, Phone, Digital). No FT8, FT4, FT2 or other WSJT modes.",
   "contest_id": "WFD",
   "rules": {
-    "title": "Winter Field Day 2026 Rules, V3",
-    "url": "https://winterfieldday.org/downloads/2026-rules-v3.pdf",
-    "revised": "2025-09-08",
-    "period": "Last full weekend of January, 1600 UTC Saturday to 2159 UTC Sunday (2026 rules)."
+    "title": "Winter Field Day 2027 Rules, Version 3",
+    "url": "https://winterfieldday.org/downloads/2027-rules-v3.pdf",
+    "revised": "2026-10-04",
+    "period": "4th full weekend of January, 1600 UTC Saturday to 2159 UTC Sunday (2027: January 23-24)."
   },
   "bands": {
     "excluded": [
@@ -30,6 +30,7 @@
       "DIGITALVOICE"
     ],
     "excluded": [
+      "FT2",
       "FT8",
       "FT4",
       "FST4",
@@ -51,7 +52,7 @@
       "band",
       "mode"
     ],
-    "rule": "You may only contact other field day stations once per band-mode combination, for a maximum of three times per band. Modes are Phone, CW and Digital; WSJT modes (FT8, FT4 and others) are not allowed."
+    "rule": "You may only contact other field day stations once per band-mode combination, for a maximum of three times per band. Modes are Phone, CW and Digital; WSJT modes (FT2, FT4, FT8 and others) are not allowed."
   },
   "exchange": {
     "sent": [

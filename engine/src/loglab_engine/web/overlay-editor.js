@@ -20,7 +20,7 @@
   ];
   const MODULE_NAMES = { entry: "New QSO", profile: "Station profile", log: "Log", map: "Field Day sections", stats: "Operation stats", onair: "On air" };
   const WIDTH_NAMES = { quarter: "¼", third: "⅓", half: "½", "two-thirds": "⅔", full: "full" };
-  const ABOUT = ["builtin", "version", "retired", "saved_by", "saved_at"];
+  const ABOUT = ["builtin", "version", "retired", "saved_by", "saved_at", "offered_bands", "offered_modes"];
   const ID = /^[a-z][a-z0-9-]{0,31}$/;
   const KEY = /^[a-z][a-z0-9_]{0,31}$/;
   const COLUMN = /^[a-z_]+(:[A-Z][A-Z0-9_]*)?$/;
