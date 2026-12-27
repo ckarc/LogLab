@@ -63,12 +63,67 @@
 
   // -- The page in this overlay ---------------------------------------------
 
+  // The page has boxes for the usual fields. A field the overlay asks for
+  // that has none (Sweepstakes' serial, precedence and check, a CQ or ITU
+  // zone), or an either-kind box (the 10 Meter contest's state or serial), is
+  // drawn here from the overlay's received exchange, and taken away again when
+  // another overlay is shown. Their values are sent with the QSO (fields()).
+  const ADIF_LABELS = new Map((window.LOGLAB_ADIF_FIELDS || []).map(([name, label]) => [name, label]));
+  let drawn = []; // { input, part }
+
+  function drawBoxes(fields, grid) {
+    for (const { input } of drawn) input.closest("label").remove();
+    drawn = [];
+    const parts = new Map();
+    for (const part of overlay.exchange?.received || []) parts.set(part.box || part.field, part);
+    for (const name of fields) {
+      if (form[name]) continue;
+      const part = parts.get(name) || null;
+      const label = document.createElement("label");
+      label.dataset.drawn = "";
+      const input = document.createElement("input");
+      input.name = name;
+      input.maxLength = 20;
+      input.spellcheck = false;
+      input.autocapitalize = "characters";
+      label.append(`${part?.label || ADIF_LABELS.get(name) || name} `, input);
+      grid.append(label);
+      drawn.push({ input, part });
+      for (const type of ["input", "change"]) input.addEventListener(type, check);
+    }
+  }
+
+  // The drawn boxes' values as ADIF fields, for the QSO (app.js). An
+  // either-kind box goes in the field of the first kind its value fits.
+  function drawnFields() {
+    const out = [];
+    for (const { input, part } of drawn) {
+      if (input.closest("label").hidden) continue;
+      const value = input.value.trim().toUpperCase();
+      if (!value) continue;
+      let name = input.name;
+      if (part?.either?.length) {
+        const kind = part.either.find((k) => k.pattern && new RegExp(`^(?:${k.pattern})$`).test(value)) ||
+          part.either.find((k) => k.also?.includes(value));
+        if (!kind) {
+          out.push({ name: part.either[0].field, value, type: null }); // the Engine says what's wrong
+          continue;
+        }
+        name = kind.field;
+      }
+      out.push({ name, value, type: null });
+    }
+    return out;
+  }
+  window.LabLogDrawnBoxes = Object.freeze({ fields: drawnFields });
+
   function show() {
     if (!overlay) return;
     // The boxes are put in the overlay's order on the page itself, not only
     // drawn in it, so Tab moves through them in that order too.
     const fields = overlay.entry.fields;
     const grid = $(".grid", form);
+    drawBoxes(fields, grid);
     const place = (label) => {
       const input = label.querySelector("input[name], select[name]");
       const at = input ? fields.indexOf(input.name) : -1;
@@ -82,7 +137,7 @@
     }
     storeAfter = overlay.entry.store_after && fields.includes(overlay.entry.store_after) ? overlay.entry.store_after : null;
     for (const part of overlay.exchange?.received || []) {
-      const input = form[part.field];
+      const input = form[part.box || part.field];
       if (input) {
         input.placeholder = part.hint.replace(/^Like /, "e.g. ");
         input.title = `${part.label}: ${part.hint}`;
@@ -92,7 +147,7 @@
     // New QSO offers only the bands and modes the operation takes.
     LabLog.entryChoices(operation?.bands || null, operation?.modes || null);
     // The page shows the map this overlay calls for (app.js, map.js).
-    document.dispatchEvent(new CustomEvent("loglab:overlay-shown", { detail: { overlay } }));
+    document.dispatchEvent(new CustomEvent("loglab:overlay-shown", { detail: { overlay, operation } }));
     showLoggingAs();
     renderMenu();
     renderLogChoice();
@@ -474,6 +529,7 @@
       const input = document.createElement("input");
       input.name = `sent.${part.key}`;
       input.required = !part.optional;
+      input.dataset.optional = String(Boolean(part.optional));
       input.maxLength = 40;
       input.spellcheck = false;
       input.autocapitalize = "characters";
@@ -490,7 +546,29 @@
         input.addEventListener("input", () => window.LabLogParks.nameInto(input.value, name));
         window.LabLogParks.nameInto(input.value, name);
       }
+      if (part.when) label.dataset.when = JSON.stringify(part.when);
       box.append(label);
+      input.addEventListener("input", showWhenParts);
+      input.addEventListener("change", showWhenParts);
+    }
+    showWhenParts();
+  }
+
+  // A sent part with a "when" (a 10 Meter contest station's state, sent only
+  // from the US, Canada or Mexico) is asked for only when it applies.
+  function sentValues() {
+    const values = {};
+    for (const input of $("#op-sent").querySelectorAll("input")) values[input.name.slice(5)] = input.value.trim().toUpperCase();
+    return values;
+  }
+  const applies = (when, values) => !when || Object.entries(when).every(([k, codes]) => codes.includes(values[k] || ""));
+  function showWhenParts() {
+    const values = sentValues();
+    for (const label of $("#op-sent").querySelectorAll("label[data-when]")) {
+      const on = applies(JSON.parse(label.dataset.when), values);
+      label.hidden = !on;
+      const input = label.querySelector("input");
+      input.required = on && input.dataset.optional !== "true";
     }
   }
 
@@ -590,7 +668,10 @@
     error.textContent = "";
     const chosen = byId(overlays, setup.overlay.value);
     const sent = {};
-    for (const part of chosen?.exchange?.sent || []) sent[part.key] = setup[`sent.${part.key}`].value.trim().toUpperCase();
+    for (const part of chosen?.exchange?.sent || []) {
+      if (!applies(part.when, sent)) continue; // not sent from where this station is
+      sent[part.key] = setup[`sent.${part.key}`].value.trim().toUpperCase();
+    }
     let starts_at, ends_at, bands, modes;
     try {
       starts_at = moment("starts", "start");
@@ -797,6 +878,7 @@
   logChoice.addEventListener("change", () => document.dispatchEvent(new CustomEvent("loglab:log-changed")));
   document.addEventListener("loglab:entry-reset", () => {
     timeTyped = false;
+    for (const { input } of drawn) input.value = "";
     clearNote();
   });
   for (const name of ["CALL", "BAND", "MODE", "CLASS", "ARRL_SECT", "SIG_INFO"]) {
