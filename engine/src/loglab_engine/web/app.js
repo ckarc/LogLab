@@ -545,7 +545,8 @@
   // The page is twelve narrow tracks wide: a quarter takes three, a third
   // four, a half six, two thirds eight, a full-width box all twelve. Boxes are placed in the
   // operator's order, each as high as its own tracks allow, so a short box
-  // on one side never leaves a gap beside a tall one on the other. The
+  // on one side never leaves a gap beside a tall one on the other; a box
+  // with empty room under it stretches so the bottoms line up. The
   // grid's rows are one pixel high, and each box spans as many as it is
   // tall. Below THIRDS_FROM pixels wide, quarters and thirds show as
   // halves, on the side they lean to, and two thirds as full width; on a
@@ -604,16 +605,56 @@
   function pack() {
     const area = $("#workspace");
     const px = area.clientWidth;
+    const boxes = layout.modules.filter(shown).map((m) => moduleEl(m.id));
+    // Measure every box at its own height first: a box stretched last time
+    // must not keep its stretch once the box beside it gets shorter.
+    for (const el of boxes) el.style.alignSelf = "";
+    const placed = [];
     const heights = new Array(TRACKS).fill(0);
     for (const m of layout.modules) {
-      const el = moduleEl(m.id);
       if (!shown(m)) continue;
+      const el = moduleEl(m.id);
       const [from, to] = SOLO ? [0, TRACKS] : tracksFor(m.width, m.side, px);
       el.style.gridColumn = `${from + 1} / ${to + 1}`;
       const top = Math.max(...heights.slice(from, to));
       const tall = Math.max(1, Math.ceil(el.offsetHeight));
-      el.style.gridRow = `${top + 1} / span ${tall}`;
+      placed.push({ el, from, to, top, tall });
       for (let t = from; t < to; t += 1) heights[t] = top + tall + GAP;
+    }
+    lineUpBottoms(placed);
+    // Each box fills its rows exactly, so bottoms meet to the pixel.
+    for (const p of placed) {
+      p.el.style.gridRow = `${p.top + 1} / span ${p.tall}`;
+      p.el.style.alignSelf = "stretch";
+    }
+  }
+
+  // Boxes side by side end at the same height. Where a box has empty room
+  // under it, it stretches down to the bottom of the lowest box beside it.
+  // It only fills empty room, so it stops above any box stacked under it,
+  // and no other box moves.
+  function lineUpBottoms(placed) {
+    if (SOLO) return;
+    const across = (a, b) => a.from < b.to && b.from < a.to;
+    const bottomOf = (p) => p.top + p.tall;
+    let stretched = true;
+    while (stretched) {
+      stretched = false;
+      for (const p of placed) {
+        // How far down this box could go: to just above the next box under it.
+        let room = Infinity;
+        for (const q of placed) {
+          if (q !== p && across(p, q) && q.top > p.top) room = Math.min(room, q.top - GAP);
+        }
+        let bottom = bottomOf(p);
+        for (const q of placed) {
+          if (!across(p, q) && q.top < room && bottomOf(q) > p.top) bottom = Math.max(bottom, Math.min(room, bottomOf(q)));
+        }
+        if (bottom > bottomOf(p)) {
+          p.tall = bottom - p.top;
+          stretched = true;
+        }
+      }
     }
   }
 

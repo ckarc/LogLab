@@ -481,7 +481,9 @@ th[aria-sort] { color: var(--accent); }
 
 /* Six tracks, and rows one pixel high. The page script gives each box its
    tracks (two for a third, three for a half, six for full width) and as many
-   rows as it is tall, so each side stacks on its own with no gaps. */
+   rows as it is tall, so each side stacks on its own with no gaps. Where a
+   box has empty room under it, it stretches so boxes side by side end at
+   the same line. */
 .workspace {
   display: grid;
   grid-template-columns: repeat(12, minmax(0, 1fr));
