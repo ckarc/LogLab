@@ -225,6 +225,11 @@ def test_winter_field_day_setup_offers_only_what_its_rules_allow() -> None:
     assert section.accepts("KS")
     assert section.accepts("mx")
     assert not section.accepts("ZZ")
+    # New QSO offers the same pick lists for what the other station sends.
+    received = {p.key: p for p in wfd.exchange.received}
+    assert received["class"].counted
+    assert received["class"].choices == klass.choices
+    assert received["section"].choices == section.choices
 
 
 def _wfd_with_class(**changes: object) -> dict[str, object]:

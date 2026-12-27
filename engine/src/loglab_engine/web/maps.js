@@ -1078,6 +1078,30 @@
   // -- Picking -------------------------------------------------------------
 
   // Tap or click a path, section or zone to read about it under the map.
+  // If the cursor was in New QSO's Section box (or a CQ or ITU zone box on
+  // that zone map) when the map was clicked, the click also fills that box,
+  // as if picked from its list, and the cursor goes back to it. Nothing is
+  // stored: the QSO is stored as usual, by Tab, Enter or Store QSO.
+  let aimed = null; // the New QSO box the cursor was in when the map was pressed
+  const FILLS = { sections: "ARRL_SECT", cq: "CQZ", itu: "ITUZ" };
+  svg.addEventListener("pointerdown", () => {
+    const box = document.activeElement;
+    aimed = box && box.form && box.form.id === "entry" && box.name === FILLS[tab] ? box : null;
+  }, { capture: true });
+  function fill(code) {
+    const box = aimed;
+    aimed = null;
+    if (!box || !box.isConnected || box.closest("label")?.hidden) return;
+    if (code !== null) {
+      if (window.LabLogEntryPick) window.LabLogEntryPick.put(box, code);
+      else {
+        box.value = code;
+        box.dispatchEvent(new Event("input", { bubbles: true }));
+      }
+    }
+    box.focus();
+  }
+
   function pick(target) {
     for (const g of svg.querySelectorAll(".picked")) g.classList.remove("picked");
     picked = null;
@@ -1099,6 +1123,11 @@
       target.classList.add("picked");
       picked = id;
       info.textContent = describeSection(shape, drawn.worked);
+      if (aimed && shape.sections.length > 1) {
+        // Ontario is drawn as one area but is four sections.
+        info.textContent += ` · Several sections here: type ${shape.sections.join(", ")} in the box.`;
+      }
+      fill(shape.sections.length === 1 ? shape.sections[0] : null);
       return;
     }
     const square = target.dataset && target.dataset.grid;
@@ -1128,7 +1157,10 @@
       picked = String(zone);
       const n = drawn.worked.get(zone) || 0;
       info.textContent = `${drawn.name} ${zone} · ${shape.name} · ${n ? plural(n, "QSO") : "not worked"}`;
+      fill(String(zone));
+      return;
     }
+    aimed = null;
   }
   svg.addEventListener("click", (event) => { if (!(drag && drag.moved)) pick(event.target); });
   svg.addEventListener("keydown", (event) => {
