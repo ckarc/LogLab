@@ -377,6 +377,7 @@
       input.placeholder = part.hint;
       input.value = values[part.key] || "";
       label.append(`${part.label} `, input);
+      pickFrom(part, input);
       // A park reference shows the park's name from LabLog's own park list.
       if (chosen.program && part.key === "park") {
         const name = document.createElement("span");
@@ -387,6 +388,23 @@
         window.LabLogParks.nameInto(input.value, name);
       }
       box.append(label);
+    }
+  }
+
+  // A part with a fixed set of values (sections, or the overlay's own
+  // choices) is a pick list that offers only those values.
+  let sectionList = null;
+  function pickFrom(part, input) {
+    const Picklist = window.LabLogPicklist;
+    if (part.sections) {
+      const named = new Map((part.choices || []).map((c) => [c.code, c.name]));
+      const also = (part.also || []).map((code) => ({ code, name: named.get(code) || code }));
+      sectionList ||= LabLog.api("GET", "/sections").then((r) => r.sections.map((s) => ({ code: s.code, name: s.name })));
+      sectionList.then((sections) => {
+        if (input.isConnected) Picklist.attach(input, Picklist.fixed([...sections, ...also]));
+      }, () => { sectionList = null; }); // can't load the list: the box stays plain, and the Engine checks
+    } else if (part.choices?.length) {
+      Picklist.attach(input, part.counted ? Picklist.counted(part.choices) : Picklist.fixed(part.choices));
     }
   }
 

@@ -1,0 +1,27 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Pick lists: a box that offers only the values the rules allow, narrowed as you type. */
+
+/* In the page's flow, not floating, so a dialog's edge never cuts it off. */
+.picklist {
+  margin: 0;
+  padding: 4px;
+  max-height: 280px;
+  overflow-y: auto;
+  list-style: none;
+  background: var(--panel);
+  border: 1px solid var(--glass-line);
+  border-radius: 10px;
+  box-shadow: var(--shadow);
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: normal;
+  color: var(--text);
+}
+.picklist li { padding: 6px 10px; border-radius: 6px; cursor: pointer; }
+.picklist li b { display: inline-block; min-width: 3.5em; }
+.picklist li:hover, .picklist li[aria-selected="true"] { background: var(--row-hover); }
+.picklist li[aria-selected="true"] { outline: 1px solid var(--ring); }
+.picklist .picklist-none { cursor: default; color: var(--muted); font-size: 13px; }
+.picklist .picklist-none:hover { background: none; }
