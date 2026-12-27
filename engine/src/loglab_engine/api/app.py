@@ -654,11 +654,15 @@ class OperationStatsOut(BaseModel):
     ``counted`` QSOs count in the contest and are not dupes. ``rate`` is the
     QSOs per hour at the pace of the last ten minutes. ``score`` is the
     overlay's QSO points (``null`` when it gives none), before power
-    multipliers and bonus points.
+    multipliers and bonus points. ``mine`` says the numbers count only
+    ``operator``'s QSOs (the team's still decide dupes); otherwise they
+    count the whole team's.
     """
 
     operation: uuid.UUID
     name: str
+    mine: bool
+    operator: str
     overlay_name: str
     show: list[StatId]
     now: datetime
@@ -1130,8 +1134,10 @@ class Layout(_Strict):
     where it is not the one the overlay starts on. ``map_look`` is how the
     maps are drawn, dark or light, whatever the page's theme.
     ``log_mine`` is whether the Log, in an operation, shows only the
-    operator's own QSOs rather than everyone's. ``log_rows`` is how many
-    QSOs the Log shows before its bar (the bar opens the rest).
+    operator's own QSOs rather than everyone's. ``stats_mine`` is whether
+    the Operation stats box counts only the operator's QSOs ("Me") rather
+    than the whole team's ("Team"). ``log_rows`` is how many QSOs the Log
+    shows before its bar (the bar opens the rest).
     ``bio_open`` is whether the station profile shows a biography opened
     (closed until the operator opens one). ``stats_open`` is whether the
     Operation stats box shows its hourly chart and tables unfolded (folded
@@ -1165,6 +1171,7 @@ class Layout(_Strict):
         default_factory=_auto_expand
     )
     log_mine: bool = True
+    stats_mine: bool = False
     log_rows: Annotated[int, Field(ge=1, le=MAX_LOG_ROWS)] = 10
     distance_unit: Literal["mi", "km"] = "mi"
 
@@ -2586,12 +2593,27 @@ def summarize_operation(operation_id: uuid.UUID, who: Signed, conn: Conn) -> Ope
     )
 
 
+class StatsQuery(_Strict):
+    """Whose stats: the whole team's, or (``mine``) only the signed-in operator's."""
+
+    model_config = ConfigDict(extra="forbid", strict=False, frozen=True)
+
+    mine: bool = False
+
+
 @api.get("/operations/{operation_id}/stats")
-def operation_stats_out(operation_id: uuid.UUID, who: Signed, conn: Conn) -> OperationStatsOut:
+def operation_stats_out(
+    operation_id: uuid.UUID,
+    who: Signed,
+    conn: Conn,
+    query: Annotated[StatsQuery, Query()],
+) -> OperationStatsOut:
     """The whole group's stats in an operation: rate, hours, bands, operators, score.
 
     Every operating position asks for the same numbers, so they all agree
-    (Principle II). Which stats a box shows is set by the overlay.
+    (Principle II). Which stats a box shows is set by the overlay. With
+    ``mine``, only the signed-in operator's QSOs count; the team's still
+    decide what is a dupe.
     """
     _require(conn, who, Permission.VIEW)
     op = OperationStore(conn).get(operation_id)
@@ -2612,10 +2634,13 @@ def operation_stats_out(operation_id: uuid.UUID, who: Signed, conn: Conn) -> Ope
         now=datetime.now(UTC),
         bands=op.bands,
         modes=op.modes,
+        only=who.operator if query.mine else None,
     )
     return OperationStatsOut(
         operation=op.id,
         name=op.name,
+        mine=query.mine,
+        operator=who.operator,
         overlay_name=found.name if found is not None else op.overlay,
         show=list(found.shown_stats if found is not None else ("rate", "hourly", "operators")),
         now=stats.now,

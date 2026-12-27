@@ -72,6 +72,7 @@
     auto_expand: ["stats", "profile", "onair"],
     distance_unit: "mi",
     log_mine: true,
+    stats_mine: false,
     log_rows: LOG_ROWS,
   });
   // Panels: parts of a module the operator places above, below, or beside
@@ -449,9 +450,10 @@
       : ["stats", "profile", "onair"];
     const distance_unit = saved && saved.distance_unit === "km" ? "km" : "mi";
     const log_mine = !(saved && saved.log_mine === false);
+    const stats_mine = Boolean(saved && saved.stats_mine === true);
     const rows = saved && Number(saved.log_rows);
     const log_rows = Number.isInteger(rows) && rows >= 1 && rows <= MAX_LOG_ROWS ? rows : LOG_ROWS;
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, log_rows };
+    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows };
   }
 
   function applyTheme(theme) {
@@ -2769,7 +2771,7 @@
       // Panels go back to their places with the boxes.
       // An overlay's own layout is its starting point (overlay.js).
       const base = normalize(overlayDefault || DEFAULT_LAYOUT);
-      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, log_rows: layout.log_rows };
+      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows };
       applyLayout();
       saveLayout();
     });

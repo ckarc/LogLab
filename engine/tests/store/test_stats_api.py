@@ -105,6 +105,33 @@ def test_every_workstation_sees_the_same_stats(
     assert "score" in mine["show"]
 
 
+def test_me_counts_only_my_qsos_but_the_teams_still_make_dupes(
+    client: TestClient, k9ksu: dict[str, str], w0xyz: dict[str, str], field_day: dict[str, Any]
+) -> None:
+    """With Me, K9KSU sees two QSOs; the one W0XYZ already worked is a dupe."""
+    _log(client, w0xyz, field_day, "K1ABC", "SSB")
+    _log(client, k9ksu, field_day, "W1AW")
+    _log(client, k9ksu, field_day, "K1ABC", "SSB")
+    url = f"/api/v1/operations/{field_day['id']}/stats"
+    team = client.get(url, headers=k9ksu).json()
+    assert (team["mine"], team["qsos"], team["counted"], team["dupes"]) == (False, 3, 2, 1)
+    me = client.get(url, headers=k9ksu, params={"mine": "true"}).json()
+    assert (me["mine"], me["operator"]) == (True, "K9KSU")
+    assert (me["qsos"], me["counted"], me["dupes"], me["score"]) == (2, 1, 1, 2)
+    assert [o["operator"] for o in me["operators"]] == ["K9KSU"]
+    assert sum(h["qsos"] for h in me["hourly"]) == 2
+    them = client.get(url, headers=w0xyz, params={"mine": "true"}).json()
+    assert (them["qsos"], them["counted"], them["dupes"], them["score"]) == (1, 1, 0, 1)
+
+
+def test_a_bad_mine_is_refused(
+    client: TestClient, k9ksu: dict[str, str], field_day: dict[str, Any]
+) -> None:
+    """The query is checked at the boundary: only true or false."""
+    url = f"/api/v1/operations/{field_day['id']}/stats"
+    assert client.get(url, headers=k9ksu, params={"mine": "maybe"}).status_code == 422
+
+
 def test_stats_need_a_sign_in(client: TestClient, field_day: dict[str, Any]) -> None:
     """Nobody reads the log without signing in (Principle XXI)."""
     assert client.get(f"/api/v1/operations/{field_day['id']}/stats").status_code == 401
