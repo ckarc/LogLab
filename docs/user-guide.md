@@ -161,11 +161,14 @@ lookup. What you type always wins.
 The Log shows ten QSOs and scrolls inside its box.
 
 - **My QSOs / Club QSOs**: slide the switch to see every operator's QSOs in
-  this operation, not only yours.
-- **Find a call** filters the list.
+  this operation, not only yours. In an operation the Log shows only that
+  operation's QSOs; logging everyday, it shows every QSO.
+- The **magnifier** opens **Find a call**, which lists the QSOs with
+  the whole call you type, and **Show
+  deleted**, which shows QSOs that were deleted. Click it again, or press
+  Esc, to put them away and see the whole list.
 - **Columns** chooses which columns show (any ADIF field), and you can drag
   column headings to reorder them. Click a heading to sort.
-- **Show deleted** shows QSOs that were deleted.
 - The **✎ pencil** at the end of a row opens that QSO.
 
 ![The Log during a practice Field Day](images/guide/log.webp)
@@ -249,7 +252,8 @@ shown, and the next number appears.
 
 The New QSO title then shows the operation's name, and the Log, maps and
 stats show only that operation's QSOs. **Change or end this operation**
-changes it or ends it.
+changes it or ends it. Once it has ended, it is listed under **Ended
+operations** in the same Menu section, where you can change or archive it.
 
 ![Setting up an operation](images/guide/operation.webp)
 
