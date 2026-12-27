@@ -158,7 +158,9 @@ lookup. What you type always wins.
 
 ## The Log
 
-The Log shows ten QSOs and scrolls inside its box.
+The Log shows ten QSOs and scrolls inside its box. A QSO logged, edited or
+deleted at any workstation shows in everyone's Log, maps and Operation stats
+within a second or two, with no need to reload.
 
 - **My QSOs / Club QSOs**: slide the switch to see every operator's QSOs in
   this operation, not only yours. In an operation the Log shows only that
@@ -410,9 +412,6 @@ Ideas and "this is confusing" are just as welcome as bugs.
 These are known. You don't need to report them, but tell us if one gets in
 your way.
 
-- **Other workstations' QSOs don't appear by themselves** in your Log or
-  maps. Reload the page to see them. (Operation stats and On air do update on
-  their own.)
 - **Scores**: Winter Field Day's objectives are counted (Objectives box).
   ARRL Field Day's power multiplier and bonus points are not.
 - **Radios**: the Station Agent only reads radios; it never tunes or
