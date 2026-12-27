@@ -1,0 +1,18 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The Export dialog (export.js). */
+.export-dialog { width: min(560px, calc(100vw - 32px)); }
+.export-dialog [hidden] { display: none; }
+.export-dialog select, .export-dialog textarea { width: 100%; }
+.export-dialog textarea { min-height: 64px; resize: vertical; }
+.export-formats { border: 1px solid var(--glass-line); border-radius: 10px; margin: 0 0 12px; padding: 8px 12px; }
+.export-formats legend { padding: 0 4px; }
+.export-formats label { margin: 6px 0; }
+#export-fill-row, #export-mine-row { margin: 0 0 14px; }
+.export-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 10px 14px; margin-bottom: 12px; }
+.export-more { margin: 0 0 12px; }
+.export-more label { margin-top: 10px; }
+.export-list { margin: 8px 0 0; padding-left: 18px; font-size: 0.85em; }
+.export-list:empty { display: none; }
+.export-formats input { width: auto; flex: none; }

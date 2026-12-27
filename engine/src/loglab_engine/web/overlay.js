@@ -454,19 +454,24 @@
     return "";
   }
 
-  // Ended operations, to change or archive one. The Log follows the operation
+  // Ended operations, to export, change or archive one. The Log follows the operation
   // logged in, so they are reached from here.
   function renderEnded() {
-    const ended = everyOperation.filter((op) => op.ended && (op.archived_at || mayChange(op)));
+    const ended = everyOperation.filter((op) => op.ended);
     $("#op-ended").hidden = ended.length === 0;
     $("#op-ended-list").replaceChildren(...ended.map((op) => {
       const item = document.createElement("li");
-      item.append(op.name, " ");
+      const exporting = Object.assign(document.createElement("button"), {
+        type: "button", className: "link", textContent: "Export",
+      });
+      exporting.setAttribute("aria-label", `Export ${op.name}`);
+      exporting.addEventListener("click", () => document.dispatchEvent(new CustomEvent("loglab:export", { detail: op.id })));
+      item.append(op.name, " ", exporting, " ");
       if (op.archived_at) {
         item.append(Object.assign(document.createElement("span"), {
           className: "hint", textContent: `Archived ${utc(op.archived_at)} UTC: it and its QSOs can't be changed.`,
         }));
-      } else {
+      } else if (mayChange(op)) {
         const change = Object.assign(document.createElement("button"), {
           type: "button", className: "link", textContent: "Change or archive",
         });

@@ -31,8 +31,8 @@ from loglab_engine.adif import (
     AdifModelError,
     AdiParseError,
     Field,
-    Header,
     Record,
+    export_header,
     parse_adi,
     write_adi,
 )
@@ -62,7 +62,6 @@ if TYPE_CHECKING:
 EXIT_OK: Final = 0
 EXIT_DIFFERENT: Final = 1
 EXIT_REFUSED: Final = 2
-ADIF_VERSION: Final = "3.1.7"
 _MAX_LISTED: Final = 20
 
 
@@ -219,17 +218,7 @@ def _export(store: LogStore, args: argparse.Namespace, out: TextIO) -> int:
             "deleted since, or the file was not canonical ADI.\n",
         )
         return EXIT_DIFFERENT
-    now = datetime.now(UTC)
-    header = Header(
-        f"LabLog export of the whole log, {_utc(now)}.\n",
-        (
-            Field("ADIF_VER", ADIF_VERSION),
-            Field("CREATED_TIMESTAMP", now.strftime("%Y%m%d %H%M%S")),
-            Field("PROGRAMID", "LabLog"),
-            Field("PROGRAMVERSION", __version__),
-        ),
-    )
-    document = store.export_log(header)
+    document = store.export_log(export_header("the whole log", datetime.now(UTC)))
     write_atomically(args.output, write_adi(document))
     out.write(
         f"Wrote the whole log ({len(document.records)} QSOs, deleted ones left out) "

@@ -1217,15 +1217,32 @@ class LogStore:
             records = self._current_records("q.import_batch_id = %s", (import_id,))
         return AdifDocument(batch.header, records)
 
-    def export_log(self, header: Header) -> AdifDocument:
-        """Every QSO that is not deleted, in the order entered, under ``header``."""
+    def export_log(
+        self,
+        header: Header,
+        which: QsoFilter = QsoFilter(),  # noqa: B008 - frozen, so safe to share
+    ) -> AdifDocument:
+        """Every QSO that is not deleted, in the order entered, under ``header``.
+
+        ``which`` keeps only one operation's or one operator's QSOs, chosen as
+        :meth:`find` chooses them.
+        """
         rows = self._conn.execute(
-            """
+            f"""
             SELECT v.fields
             FROM log.qso q
             JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            {_VERSION_JOINS}
             WHERE NOT q.deleted
+              AND (%(operation)s::text IS NULL OR %(operation)s::text
+                   = btrim(log.field_value(v.fields, 'APP_LOGLAB_OPERATION')))
+              AND (%(operator)s::text IS NULL OR upper(btrim(%(operator)s::text)) = upper(coalesce(
+                   nullif(btrim(log.field_value(v.fields, 'OPERATOR')), ''), o.callsign)))
             ORDER BY q.entry_seq
-            """,
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {
+                "operation": None if which.operation is None else str(which.operation),
+                "operator": which.operator,
+            },
         ).fetchall()
         return AdifDocument(header, tuple(Record(_decode_fields(row[0])) for row in rows))

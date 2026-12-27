@@ -54,7 +54,7 @@ maps, Operation stats and On air.
 **Menu** opens a short list of headings. Click one to open it:
 
 - **Operation**: which operation you are logging in, setting one up, and
-  importing an ADIF file.
+  importing an ADIF file, and exporting the log.
 - **Appearance and layout**: Auto, Light or Dark; unlocking the boxes to
   move them; choosing which boxes show.
 - **Connections**: your QRZ.com lookup and logbook, LoTW, and the US and
@@ -198,6 +198,30 @@ operation (only those made during its hours) or into the log with no
 operation.
 
 ![Import an ADIF file](images/guide/import.webp)
+
+### Exporting the log
+
+**Menu > Operation > Export the log** saves a file on your computer. Pick an
+operation (ended ones are there too, and under **Ended operations**), your
+own QSOs, or the whole log.
+
+- **ADIF** (.adi) holds every field of every QSO, for another logging
+  program or as your own copy. Tick **Only the QSOs I made** to take home
+  just yours after a club event.
+- **Cabrillo** (.log) is the file a contest takes as your entry, so it is
+  offered only for a contest operation. LabLog writes the exchange from the
+  log and asks for the rest, like your power. Winter Field Day's score is
+  filled in; for other contests type yours, or leave it empty.
+
+LabLog never sends the file anywhere. **Where to send it** opens the
+contest's own page. (ARRL takes the Field Day file in place of a dupe sheet;
+the entry itself is the summary you fill in there.)
+
+After a Cabrillo file is made, or with **Check only**, LabLog lists the QSOs
+that need a look. A QSO that is missing part of its exchange, or was made
+outside the contest's hours, bands or modes, is marked in the file so the
+contest skips it. Click its call to put it right, then export again. Dupes
+stay in, as contests ask.
 
 ## Operations and overlays
 
@@ -420,8 +444,6 @@ your way.
   been tested yet. It's not part of this beta round.
 - **Phones**: LabLog is laid out for a computer or tablet. A phone works but
   is cramped.
-- **No Cabrillo export** for contest submissions yet. ADIF export isn't in
-  the web page yet either.
 - The beta server is a test machine. Its log may be reset, so don't make
   it the only copy of real QSOs.
 - Tablet taps for folding boxes are new and haven't had much use.

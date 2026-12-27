@@ -112,6 +112,85 @@
       "dupes"
     ]
   },
+  "cabrillo": {
+    "sent": [
+      {"fields": ["RST_SENT"], "label": "Report sent", "width": 3},
+      {"fields": ["MY_ITU_ZONE"], "label": "ITU zone sent", "width": 6, "pad": 2}
+    ],
+    "received": [
+      {"fields": ["RST_RCVD"], "label": "Report", "width": 3},
+      {"fields": ["ITUZ"], "label": "ITU zone", "width": 6, "pad": 2}
+    ],
+    "categories": [
+      {
+        "key": "operator",
+        "label": "Operators",
+        "choices": [
+          {"value": "SINGLE-OP", "name": "Single operator"},
+          {"value": "MULTI-OP", "name": "Multioperator"},
+          {"value": "CHECKLOG", "name": "Check log: not competing"}
+        ]
+      },
+      {
+        "key": "transmitter",
+        "label": "Transmitters",
+        "choices": [
+          {"value": "ONE", "name": "One"},
+          {
+            "value": "TWO",
+            "name": "Two",
+            "note": "The rules want a log that shows which of the two transmitters made each QSO. LabLog doesn't record that, so this file leaves it out: ask the sponsor, or add 0 or 1 at the end of each QSO line."
+          }
+        ],
+        "when": {"operator": ["MULTI-OP"]}
+      },
+      {
+        "key": "assisted",
+        "label": "Spotting assistance",
+        "choices": [
+          {"value": "NON-ASSISTED", "name": "None used"},
+          {"value": "ASSISTED", "name": "Used: Single Operator Unlimited, or any multioperator entry"}
+        ]
+      },
+      {"key": "band", "label": "Band", "choices": [{"value": "ALL", "name": "All bands"}]},
+      {
+        "key": "power",
+        "label": "Power",
+        "choices": [
+          {"value": "QRP", "name": "QRP: 5 watts or less"},
+          {"value": "LOW", "name": "Low: 100 watts or less"},
+          {"value": "HIGH", "name": "High: Over 100 watts"}
+        ]
+      },
+      {
+        "key": "mode",
+        "label": "Mode",
+        "choices": [
+          {"value": "MIXED", "name": "Mixed: CW and phone"},
+          {"value": "CW", "name": "CW only"},
+          {"value": "SSB", "name": "Phone only"}
+        ]
+      },
+      {
+        "key": "station",
+        "label": "Station",
+        "choices": [
+          {"value": "FIXED", "name": "An ordinary station"},
+          {"value": "HQ", "name": "IARU society headquarters"}
+        ]
+      },
+      {
+        "key": "overlay",
+        "label": "Overlay",
+        "optional": true,
+        "choices": [{"value": "YOUTH", "name": "Youth: 25 or younger"}]
+      }
+    ],
+    "submit": "https://contest-log-submission.arrl.org",
+    "notes": [
+      "A headquarters station sends its society instead of a zone. Put the society, like DARC, in that QSO's ITU zone field (the pencil in the Log) so it is in the file."
+    ]
+  },
   "entry": {
     "fields": [
       "CALL",

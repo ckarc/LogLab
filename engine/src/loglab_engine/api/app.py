@@ -27,6 +27,7 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import re
 import time
 import uuid
 from collections import Counter
@@ -64,7 +65,15 @@ from pydantic import (
 from starlette.concurrency import run_in_threadpool
 
 from loglab_engine import __version__
-from loglab_engine.adif import AdifDocument, AdifModelError, AdiParseError, Record, parse_adi
+from loglab_engine.adif import (
+    AdifDocument,
+    AdifModelError,
+    AdiParseError,
+    Record,
+    export_header,
+    parse_adi,
+    write_adi,
+)
 from loglab_engine.adif import Field as AdifField
 from loglab_engine.callbook import (
     Callbook,
@@ -82,10 +91,24 @@ from loglab_engine.callbook.qrz_logbook import QrzKeyError, QrzLogbookClient, ht
 from loglab_engine.callbook.service import SOURCE as CALLBOOK_SOURCE
 from loglab_engine.contests import EVERYDAY, Earlier, Overlay, Worked, overlays, sent_problems
 from loglab_engine.contests import check as contest_check
+from loglab_engine.contests.cabrillo import (
+    CabrilloError,
+    Entered,
+    LoggedQso,
+    layout_of,
+    write_cabrillo,
+)
+from loglab_engine.contests.cabrillo import Entry as CabrilloEntry
 from loglab_engine.contests.limits import band_of, mode_of, offered_bands, offered_modes
 from loglab_engine.contests.limits import outside as outside_limits
 from loglab_engine.contests.objectives import score as objective_score
-from loglab_engine.contests.overlay import Band, ModeName, StatId
+from loglab_engine.contests.overlay import (
+    Band,
+    Cabrillo,
+    CabrilloCategory,
+    ModeName,
+    StatId,
+)
 from loglab_engine.contests.stamp import OPERATION_FIELD, Station, stamp, stamp_fields
 from loglab_engine.contests.stats import Logged, operation_stats
 from loglab_engine.demo import NAME as DEMO_NAME
@@ -1847,6 +1870,89 @@ class AdifImportOut(BaseModel):
     no_time: int
     already_imported: int | None
     warnings: list[str]
+
+
+class AdifExportQuery(_Strict):
+    """Which QSOs an ADIF file holds: an ``operation``'s, the operator's own (``mine``), or all."""
+
+    model_config = ConfigDict(extra="forbid", strict=False, frozen=True)
+
+    operation: uuid.UUID | None = None
+    mine: bool = False
+
+
+_HeaderText = Annotated[str, StringConstraints(max_length=75, pattern=_PLAIN)]
+
+
+class CabrilloIn(_Strict):
+    """What the entrant says about a contest entry: the header lines the log can't fill in.
+
+    ``gota`` writes the GOTA station's file instead of the operation's own.
+    ``fill_reports`` puts 59 or 599 where a QSO has no sent signal report.
+    """
+
+    gota: bool = False
+    location: Annotated[str, StringConstraints(max_length=8, pattern=r"^[A-Za-z]*$")] | None = None
+    categories: Annotated[
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z]{1,32}$")],
+            Annotated[str, StringConstraints(max_length=32, pattern=r"^[A-Z0-9.-]*$")],
+        ],
+        Field(max_length=9),
+    ] = Field(default_factory=dict)
+    claimed_score: Annotated[int, Field(ge=0, le=10**12)] | None = None
+    club: _HeaderText = ""
+    name: _HeaderText = ""
+    email: Annotated[str, StringConstraints(max_length=75, pattern=r"^([^\s@]+@[^\s@]+)?$")] = ""
+    address: Annotated[
+        list[Annotated[str, StringConstraints(max_length=45, pattern=_PLAIN)]], Field(max_length=6)
+    ] = Field(default_factory=list)
+    comments: Annotated[str, StringConstraints(max_length=5000)] = ""
+    fill_reports: bool = False
+
+
+class CabrilloFormOut(BaseModel):
+    """What to ask before writing an operation's Cabrillo file.
+
+    ``location`` is known when the sent exchange has it; ``claimed_score``
+    when LabLog works out the contest's whole score.
+    """
+
+    operation: uuid.UUID
+    contest: str
+    station_call: str
+    gota_call: str | None
+    location: str | None
+    claimed_score: int | None
+    categories: list[CabrilloCategory]
+    sends_report: bool
+    submit: str | None
+    notes: list[str]
+
+
+class CabrilloProblemOut(BaseModel):
+    """A QSO to look at before sending the file in; ``left_out`` when the sponsor will skip it.
+
+    ``fields`` are the ADIF fields it lacks.
+    """
+
+    qso_id: uuid.UUID
+    call: str
+    qso_start: datetime | None
+    message: str
+    left_out: bool
+    fields: list[str]
+
+
+class CabrilloOut(BaseModel):
+    """A Cabrillo file, and what to know before sending it in."""
+
+    file_name: str
+    text: str
+    qsos: int
+    left_out: int
+    problems: list[CabrilloProblemOut]
+    notes: list[str]
 
 
 class AgentQsoIn(_Strict):
@@ -4550,6 +4656,142 @@ def import_adif(
         response.status_code = status.HTTP_200_OK
     sync.wake()
     return out
+
+
+# -- Exporting ----------------------------------------------------------------
+
+
+def _file_name(text: str, ending: str) -> str:
+    """A plain file name made from ``text``."""
+    return (re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-") or "log") + ending
+
+
+@api.get(
+    "/exports/adif",
+    response_class=Response,
+    responses={200: {"content": {"text/plain": {}}}},
+)
+def export_adif(who: Signed, conn: Conn, query: Annotated[AdifExportQuery, Query()]) -> Response:
+    """The log, one operation, or the operator's own QSOs as an ADIF (.adi) file.
+
+    Every field of every QSO is written as the log holds it (Principle IV);
+    deleted QSOs are left out.
+    """
+    _require(conn, who, Permission.VIEW)
+    now = datetime.now(UTC)
+    what, name = "the whole log", "LabLog"
+    if query.operation is not None:
+        op = OperationStore(conn).get(query.operation)
+        what, name = op.name, f"{op.station_call} {op.name}"
+    if query.mine:
+        what, name = f"{who.operator}'s QSOs in {what}", f"{name} {who.operator}"
+    document = LogStore(conn).export_log(
+        export_header(what, now),
+        QsoFilter(operation=query.operation, operator=who.operator if query.mine else None),
+    )
+    file_name = _file_name(f"{name} {now:%Y%m%d}", ".adi")
+    return Response(
+        write_adi(document),
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "X-LabLog-QSOs": str(len(document.records)),
+        },
+    )
+
+
+def _contest_of(conn: Conn, op: Operation) -> tuple[Overlay, Cabrillo]:
+    """The contest an operation is, and how its Cabrillo file is written."""
+    found = _find(conn, op.overlay, include_retired=True)
+    layout = layout_of(found) if found is not None else None
+    if found is None or layout is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{op.name} is not a contest, so it has no Cabrillo file; export it as ADIF",
+        )
+    return found, layout
+
+
+@api.get("/operations/{operation_id}/cabrillo")
+def cabrillo_form(operation_id: uuid.UUID, who: Signed, conn: Conn) -> CabrilloFormOut:
+    """What the entrant is asked before an operation's Cabrillo file is written."""
+    _require(conn, who, Permission.VIEW)
+    op = OperationStore(conn).get(operation_id)
+    found, layout = _contest_of(conn, op)
+    return CabrilloFormOut(
+        operation=op.id,
+        contest=found.contest_id or "",
+        station_call=op.station_call,
+        gota_call=op.gota_call,
+        location=op.sent.get(layout.location) if layout.location is not None else None,
+        claimed_score=_objectives_out(conn, who, op).score if found.objectives else None,
+        categories=list(layout.categories),
+        sends_report=any("RST_SENT" in c.fields for c in layout.sent),
+        submit=layout.submit,
+        notes=list(layout.notes),
+    )
+
+
+@api.post("/operations/{operation_id}/cabrillo")
+def write_cabrillo_file(
+    operation_id: uuid.UUID, body: CabrilloIn, who: Signed, conn: Conn
+) -> CabrilloOut:
+    """An operation's log as a Cabrillo file, to send to the contest's sponsor.
+
+    Nothing is sent anywhere, and nothing in the log changes. A QSO that
+    can't be entered as it stands is an ``X-QSO`` line, and is listed in
+    ``problems`` with why.
+    """
+    _require(conn, who, Permission.VIEW)
+    op = OperationStore(conn).get(operation_id)
+    found, _ = _contest_of(conn, op)
+    if body.gota and op.gota_call is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"the operation {op.name} has no GOTA call"
+        )
+    call = op.gota_call if body.gota and op.gota_call else op.station_call
+    try:
+        made = write_cabrillo(
+            found,
+            Entered(op.sent, op.starts_at, op.ends_at, op.bands, op.modes, op.practice),
+            [
+                LoggedQso(v.qso_id, _fields_of(v.record), v.qso_start, v.operator)
+                for v in LogStore(conn).operation_qsos(op.id)
+            ],
+            CabrilloEntry(
+                call=call,
+                location=body.location,
+                categories=body.categories,
+                claimed_score=body.claimed_score,
+                club=body.club,
+                name=body.name,
+                email=body.email,
+                address=tuple(body.address),
+                comments=body.comments,
+                fill_reports=body.fill_reports,
+            ),
+        )
+    except CabrilloError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    return CabrilloOut(
+        # Winter Field Day takes only a file named after the callsign.
+        file_name=_file_name(call, ".log"),
+        text=made.text,
+        qsos=made.qsos,
+        left_out=made.left_out,
+        problems=[
+            CabrilloProblemOut(
+                qso_id=p.qso_id,
+                call=p.call,
+                qso_start=p.qso_start,
+                message=p.message,
+                left_out=p.left_out,
+                fields=list(p.fields),
+            )
+            for p in made.problems
+        ],
+        notes=list(made.notes),
+    )
 
 
 @api.put("/qsos/{qso_id}")

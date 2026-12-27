@@ -561,6 +561,92 @@ class Objective(_Strict):
         return self
 
 
+class CabrilloColumn(_Strict):
+    """One column of the exchange in a Cabrillo QSO line.
+
+    Its value is that of the first of the ADIF ``fields`` the QSO has. A
+    number is padded with zeros to ``pad`` digits (a zone, like 04), and the
+    column is at least ``width`` characters wide.
+    """
+
+    fields: Annotated[tuple[FieldName, ...], Field(min_length=1, max_length=4)]
+    label: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    width: Annotated[int, Field(ge=1, le=40)] = 6
+    pad: Annotated[int, Field(ge=1, le=6)] = 1
+
+
+CabrilloValue = Annotated[str, StringConstraints(pattern=r"^[A-Z0-9][A-Z0-9.-]{0,31}$")]
+
+
+class CabrilloChoice(_Strict):
+    """One value a Cabrillo category can have, what it means, and what to know when it is picked."""
+
+    value: CabrilloValue
+    name: Annotated[str, StringConstraints(min_length=1, max_length=100)]
+    note: Text | None = None
+
+
+class CabrilloCategory(_Strict):
+    """A ``CATEGORY-`` header line: ``key`` ``power`` is ``CATEGORY-POWER``.
+
+    A category with one choice is always that. One with ``when`` applies only
+    when an earlier category has one of the values it lists, like the number
+    of transmitters, which only a multi-operator entry gives.
+    """
+
+    key: Literal[
+        "assisted", "band", "mode", "operator", "overlay", "power", "station", "time", "transmitter"
+    ]
+    label: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    choices: Annotated[tuple[CabrilloChoice, ...], Field(min_length=1, max_length=30)]
+    optional: bool = False
+    when: dict[Key, tuple[CabrilloValue, ...]] | None = None
+
+    @property
+    def tag(self) -> str:
+        """The header tag."""
+        return f"CATEGORY-{self.key.upper()}"
+
+    def applies(self, picked: Mapping[str, str]) -> bool:
+        """Whether this category is part of an entry whose other categories are ``picked``."""
+        return all(picked.get(k) in values for k, values in (self.when or {}).items())
+
+
+class Cabrillo(_Strict):
+    """How a contest's log is written as a Cabrillo file, the form contests take entries in.
+
+    ``sent`` and ``received`` are the exchange columns of each QSO line, after
+    each callsign. ``location`` names the sent exchange part that is the
+    ``LOCATION`` line, when there is one; otherwise the entrant gives it.
+    ``extra`` adds ``X-`` lines a sponsor asks for, each the value of a sent
+    part. ``submit`` is where the entry goes, and ``notes`` what the entrant
+    should know.
+    """
+
+    sent: Annotated[tuple[CabrilloColumn, ...], Field(min_length=1, max_length=8)]
+    received: Annotated[tuple[CabrilloColumn, ...], Field(min_length=1, max_length=8)]
+    location: Key | None = None
+    categories: Annotated[tuple[CabrilloCategory, ...], Field(max_length=9)] = ()
+    extra: dict[Annotated[str, StringConstraints(pattern=r"^X-[A-Z-]{1,30}$")], Key] = {}
+    submit: Annotated[str, StringConstraints(pattern=r"^https://[^\s]{1,300}$")] | None = None
+    notes: Annotated[tuple[Text, ...], Field(max_length=5)] = ()
+
+    @model_validator(mode="after")
+    def _whole(self) -> Self:
+        keys = [c.key for c in self.categories]
+        if len(keys) != len(set(keys)):
+            msg = "each Cabrillo category may appear only once"
+            raise ValueError(msg)
+        for at, category in enumerate(self.categories):
+            if not set(category.when or {}) <= set(keys[:at]):
+                msg = f"{category.key}: when names only categories listed before it"
+                raise ValueError(msg)
+        if "X-QSO" in self.extra:
+            msg = "X-QSO lines are written for QSOs, not as an extra line"
+            raise ValueError(msg)
+        return self
+
+
 class Overlay(_Strict):
     """One operation overlay.
 
@@ -568,7 +654,8 @@ class Overlay(_Strict):
     overlay has none, no exchange, and never checks for dupes. An overlay for
     a ``program``, like POTA, has no ``CONTEST_ID`` either, but has bands,
     modes, an exchange and its own dupe rule. ``gota`` says the contest has a
-    GOTA station, with a callsign of its own.
+    GOTA station, with a callsign of its own. ``cabrillo`` says how a contest's
+    entry file is written.
     """
 
     format: Literal[1]
@@ -587,6 +674,23 @@ class Overlay(_Strict):
     stats: Stats | None = None
     program: Program | None = None
     objectives: Annotated[tuple[Objective, ...], Field(max_length=MAX_OBJECTIVES)] = ()
+    cabrillo: Cabrillo | None = None
+
+    @model_validator(mode="after")
+    def _cabrillo(self) -> Self:
+        if self.cabrillo is None:
+            return self
+        if self.contest_id is None or self.exchange is None:
+            msg = "only a contest overlay says how its Cabrillo file is written"
+            raise ValueError(msg)
+        sent = {p.key for p in self.exchange.sent}
+        named = set(self.cabrillo.extra.values())
+        if self.cabrillo.location is not None:
+            named.add(self.cabrillo.location)
+        if not named <= sent:
+            msg = f"cabrillo names parts that are not sent: {sorted(named - sent)}"
+            raise ValueError(msg)
+        return self
 
     @model_validator(mode="after")
     def _objectives(self) -> Self:
