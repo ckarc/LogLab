@@ -120,6 +120,8 @@ The **New QSO** box is where you type.
 4. Press **Enter** or click **Store QSO**. In a contest, **Tab** out of the
    last exchange box (Section in Field Day and Winter Field Day) stores the
    QSO too. **Shift+Tab** goes back without storing.
+   A date box is one Tab stop: Tab leaves it at once, and typing the date
+   or using its calendar still works.
 
 The QSO is in the log the moment the server saves it. There is no
 "saved!" message; it simply appears at the top of the Log and the form
