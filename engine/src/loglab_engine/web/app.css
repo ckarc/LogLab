@@ -614,6 +614,11 @@ body.arranging .module-head {
   color: var(--muted); font-size: 12px; font-weight: 600; cursor: pointer;
 }
 .module-head .auto-expand input { width: auto; margin: 0; accent-color: var(--accent); box-shadow: none; }
+.module-head label.log-rows {
+  flex-direction: row; align-items: center; gap: 6px; white-space: nowrap;
+  color: var(--muted); font-size: 12px; font-weight: 600;
+}
+.module-head select.log-rows { width: auto; padding: 6px 10px; font-size: 14px; font-weight: 600; }
 .handle {
   flex: 1;
   display: flex;
