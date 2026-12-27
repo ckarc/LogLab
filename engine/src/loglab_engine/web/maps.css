@@ -196,3 +196,25 @@ body.solo #map-svg { max-height: calc(100vh - 200px); }
   font-weight: 600;
   text-align: center;
 }
+
+/* Grids: every 2 by 1 degree square worked, brighter with more QSOs, over
+   the lines of every square and the field letters. */
+.map-squares rect { fill: var(--map-worked); fill-opacity: calc(0.35 + 0.55 * var(--q)); stroke: none; cursor: pointer; }
+.map-squares rect.picked, .map-squares rect:focus-visible { stroke: var(--map-ink); stroke-width: 2; outline: none; }
+.map-grid-lines line { stroke: var(--map-zone-line); stroke-width: 0.5; opacity: 0.45; vector-effect: non-scaling-stroke; }
+.map-grid-lines line.field { stroke-width: 1.4; opacity: 0.9; }
+.map-fields text { fill: var(--map-ink); opacity: 0.28; font-weight: 800; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
+.map-square-label { pointer-events: none; }
+.map-square-label text { fill: var(--map-worked-ink); font-size: 10px; font-weight: 700; text-anchor: middle; dominant-baseline: middle; }
+.map-square-label.small text { display: none; }
+#map-svg.zoomed .map-square-label.small text { display: inline; }
+
+/* Parks: a dot for each park hunted, a star for each one activated. */
+.map-park { cursor: pointer; }
+.map-park.hunted circle { fill: #34d399; stroke: var(--map-pill); stroke-width: 1.5; }
+.map-park.activated path { fill: #fbbf24; stroke: var(--map-pill); stroke-width: 1.2; }
+.map-park.picked circle, .map-park.picked path, .map-park:focus-visible circle, .map-park:focus-visible path { stroke: var(--map-ink); stroke-width: 2.4; }
+.map-park:focus-visible { outline: none; }
+.map-legend .chip.field i { background: none; border: 1px solid var(--map-ink); border-radius: 0; }
+.map-legend .chip.hunted i { background: #34d399; }
+.map-legend .chip.activated i { background: #fbbf24; }

@@ -10,9 +10,12 @@
 //   Sections      every ARRL and RAC section, filled in once worked.
 //   CQ zones      every CQ zone (CQ WW), filled in once worked.
 //   ITU zones     every ITU zone (IARU HF), filled in once worked.
+//   Grids         every 2 by 1 degree grid square worked (VHF contests).
+//   Parks         every POTA park hunted or activated, from the park list.
 //
 // The operation picks the tab the box starts on, from what its exchange
-// asks for (a section, a CQ zone, an ITU zone; otherwise the world). The
+// asks for (a section, a CQ zone, an ITU zone, a grid square; a POTA
+// operation, the parks; otherwise the world). The
 // operator may pick another; the choice is kept with their layout, one per
 // kind of operation. The map's look, dark or light, is theirs too.
 //
@@ -40,8 +43,10 @@
   const NIGHT_EVERY_MS = 5 * 60 * 1000;
   const MIN_LABEL_WIDTH = 560; // pixels: below this, labels shrink with the map
 
-  const TABS = ["world", "beam", "sections", "cq", "itu"];
-  const TAB_NAMES = { world: "World", beam: "Beam heading", sections: "Sections", cq: "CQ zones", itu: "ITU zones" };
+  const TABS = ["world", "beam", "sections", "cq", "itu", "grids", "parks"];
+  const TAB_NAMES = {
+    world: "World", beam: "Beam heading", sections: "Sections", cq: "CQ zones", itu: "ITU zones", grids: "Grids", parks: "Parks",
+  };
   // One colour per band, so a glance tells which band each path was on.
   const BAND_COLOURS = {
     "2190m": "#8d6e63", "630m": "#8d6e63", "160m": "#a0785a", "80m": "#b07cff", "60m": "#7f8cff",
@@ -284,6 +289,50 @@
       return [degrees(l), degrees(f)];
     };
     return { w: W, h, r, cx, cy, project, ring, invert };
+  }
+
+  // A part of the world, flat (equirectangular, shrunk east to west by the
+  // cosine of its middle latitude), big enough to hold `places` and the
+  // station with room around them: the grid square and park maps.
+  function regional(places, home) {
+    const centre = home ? home.lon : places.length ? places[0].lon : 0;
+    const xs = places.map((p) => wrap(p.lon - centre));
+    const ys = places.map((p) => p.lat);
+    if (home) { xs.push(0); ys.push(home.lat); }
+    if (!xs.length) { xs.push(0); ys.push(0); }
+    let west = Math.min(...xs) - 6;
+    let east = Math.max(...xs) + 6;
+    let south = Math.max(-84, Math.min(...ys) - 4);
+    let north = Math.min(84, Math.max(...ys) + 4);
+    const middle = (south + north) / 2;
+    const k = Math.cos(radians(middle));
+    // At least about 40 by 20 degrees, and twice as wide as high, like the
+    // world map, so it fills the same box.
+    const grow = (lo, hi, span) => (hi - lo >= span ? [lo, hi] : [(lo + hi) / 2 - span / 2, (lo + hi) / 2 + span / 2]);
+    [west, east] = grow(west, east, 40);
+    [south, north] = grow(south, north, 20);
+    [west, east] = grow(west, east, ((north - south) * 2) / k);
+    [south, north] = grow(south, north, ((east - west) * k) / 2);
+    west = Math.max(-180, west);
+    east = Math.min(180, east);
+    south = Math.max(-85, south);
+    north = Math.min(85, north);
+    const s = W / ((east - west) * k);
+    const h = (north - south) * s;
+    const project = (lon, lat) => [(wrap(lon - centre) - west) * k * s, (north - lat) * s];
+    const ring = (points) => {
+      let last = null;
+      const unwrapped = points.map(([lon, lat]) => {
+        let x = wrap(lon - centre);
+        if (last !== null) x += 360 * Math.round((last - x) / 360);
+        last = x;
+        return [x, lat];
+      });
+      const xsr = unwrapped.map((p) => p[0]);
+      if (Math.max(...xsr) < west || Math.min(...xsr) > east) return "";
+      return `M${unwrapped.map(([x, lat]) => [(x - west) * k * s, (north - lat) * s].map(fixed).join(" ")).join("L")}Z`;
+    };
+    return { w: W, h, project, ring, centre, west, east, south, north, k, s };
   }
 
   // Is the point inside the ring (in degrees)? For finding the station's own country.
@@ -647,6 +696,135 @@
     showMissing(result.zones.filter((z) => z.qsos === 0).map((z) => ({ text: String(z.zone), title: names.get(z.zone) || "" })), "zone");
   }
 
+  // -- Grid squares -----------------------------------------------------
+
+  const squareCentre = (grid) => ({
+    lon: (grid.charCodeAt(0) - 65) * 20 - 180 + Number(grid[2]) * 2 + 1,
+    lat: (grid.charCodeAt(1) - 65) * 10 - 90 + Number(grid[3]) + 0.5,
+  });
+
+  // A flat map with its land, the station, and a frame for what goes on top.
+  function flatBase(map) {
+    full = { x: 0, y: 0, w: map.w, h: map.h };
+    const defs = el("defs");
+    el("rect", { x: 0, y: 0, width: map.w, height: map.h }, el("clipPath", { id: "map-clip" }, defs));
+    const inner = el("g", { "clip-path": "url(#map-clip)" });
+    el("rect", { class: "map-ocean", x: 0, y: 0, width: map.w, height: map.h }, inner);
+    drawLand(inner, map, null);
+    svg.replaceChildren(defs, el("rect", { class: "map-bg", x: -W, y: -W, width: 3 * W, height: 3 * W }), inner);
+    return inner;
+  }
+
+  async function showGrids() {
+    const op = window.LabLog.layout().operation;
+    const [result, home] = await Promise.all([
+      window.LabLog.api("GET", op ? `/grids?operation=${op.id}` : "/grids"),
+      homePlace(),
+      loadCountries(),
+    ]);
+    if (tab !== "grids") return;
+    latest = result;
+    const map = regional(result.grids.map((g) => squareCentre(g.grid)), home);
+    const inner = flatBase(map);
+    const most = Math.max(1, ...result.grids.map((g) => g.qsos));
+    const squares = el("g", { class: "map-squares" }, inner);
+    const lines = el("g", { class: "map-grid-lines" }, inner);
+    const fields = el("g", { class: "map-fields" }, inner);
+    const labels = el("g", { class: "map-labels" });
+    svg.append(labels);
+    // Squares worked, then the lines of every square and field, then the field letters.
+    for (const g of result.grids) {
+      const c = squareCentre(g.grid);
+      const [x0, y0] = map.project(c.lon - 1, c.lat + 0.5);
+      const [x1, y1] = map.project(c.lon + 1, c.lat - 0.5);
+      const rect = el("rect", { x: fixed(x0), y: fixed(y0), width: fixed(x1 - x0), height: fixed(y1 - y0), "data-grid": g.grid, tabindex: 0, role: "button" }, squares);
+      rect.style.setProperty("--q", (g.qsos / most).toFixed(2));
+      el("title", {}, rect).textContent = `${g.grid}: ${plural(g.qsos, "QSO")}`;
+      const label = pin(labels, (x0 + x1) / 2, (y0 + y1) / 2, { class: `pin map-square-label${x1 - x0 < 34 ? " small" : ""}` });
+      el("text", {}, label).textContent = g.grid;
+    }
+    // Every square's lines only where a square is wide enough to see;
+    // across a whole continent or more, only the fields' lines.
+    const squarePx = 2 * map.k * map.s;
+    const lonStep = squarePx >= 6 ? 2 : 20;
+    const latStep = squarePx >= 6 ? 1 : 10;
+    const from = Math.floor((map.west + map.centre + 180) / lonStep) * lonStep - 180;
+    for (let lon = from; lon <= map.east + map.centre + lonStep; lon += lonStep) {
+      const [x] = map.project(lon, 0);
+      el("line", { x1: fixed(x), x2: fixed(x), y1: 0, y2: fixed(map.h), class: (lon + 180) % 20 === 0 ? "field" : "" }, lines);
+    }
+    for (let lat = Math.floor(map.south / latStep) * latStep; lat <= map.north + latStep; lat += latStep) {
+      const [, y] = map.project(map.centre, lat);
+      el("line", { x1: 0, x2: map.w, y1: fixed(y), y2: fixed(y), class: (lat + 90) % 10 === 0 ? "field" : "" }, lines);
+    }
+    // Field letters, sized to the field: a field is 20 by 10 degrees.
+    const fieldSize = Math.min(34, 10 * map.s * 0.45, 20 * map.k * map.s * 0.3);
+    for (let lon = Math.floor((map.west + map.centre + 180) / 20) * 20 - 180; lon < map.east + map.centre; lon += 20) {
+      for (let lat = Math.floor((map.south + 90) / 10) * 10 - 90; lat < map.north; lat += 10) {
+        const lonField = ((((lon + 180) % 360) + 360) % 360) / 20;
+        const name = String.fromCharCode(65 + lonField) + String.fromCharCode(65 + (lat + 90) / 10);
+        const [x, y] = map.project(lon + 10, lat + 5);
+        el("text", { x: fixed(x), y: fixed(y), "font-size": fixed(fieldSize) }, fields).textContent = name;
+      }
+    }
+    if (home) station(labels, ...map.project(home.lon, home.lat), null);
+    drawn = { grids: result.grids };
+    count.textContent = `${plural(result.worked, "grid square")} worked`;
+    showLegend([{ kind: "worked", text: "worked: brighter, more QSOs" }, { kind: "field", text: "big letters: fields" }]);
+    info.textContent = "Grid squares from each QSO's grid, and every square a rover gave. Tap a square for its count.";
+    note.hidden = !result.unrecognized.length;
+    note.textContent = `Also logged, not a grid square: ${result.unrecognized.map((u) => `${u.value} (${u.qsos})`).join(", ")}`;
+    showMissing(null);
+  }
+
+  // -- Parks -------------------------------------------------------------
+
+  async function showParks() {
+    const op = window.LabLog.layout().operation;
+    const [result, home] = await Promise.all([
+      window.LabLog.api("GET", op ? `/worked-parks?operation=${op.id}` : "/worked-parks"),
+      homePlace(),
+      loadCountries(),
+    ]);
+    if (tab !== "parks") return;
+    latest = result;
+    const placed = (list) => list.filter((p) => p.latitude !== null && p.longitude !== null);
+    const all = [...placed(result.hunted), ...placed(result.activated)];
+    const map = regional(all.map((p) => ({ lon: p.longitude, lat: p.latitude })), home);
+    flatBase(map);
+    const labels = el("g", { class: "map-labels" });
+    svg.append(labels);
+    if (home) station(labels, ...map.project(home.lon, home.lat), null);
+    for (const [list, kind] of [[result.hunted, "hunted"], [result.activated, "activated"]]) {
+      for (const p of placed(list)) {
+        const [x, y] = map.project(p.longitude, p.latitude);
+        const g = pin(labels, x, y, { class: `pin map-park ${kind}`, "data-park": p.reference, "data-kind": kind, tabindex: 0, role: "button" });
+        if (kind === "activated") el("path", { d: "M0 -8L2.4 -2.5L8 -2.5L3.5 1L5.3 7L0 3.4L-5.3 7L-3.5 1L-8 -2.5L-2.4 -2.5Z" }, g);
+        else el("circle", { r: 4 }, g);
+        el("title", {}, g).textContent = describePark(p, kind);
+      }
+    }
+    drawn = { parks: result };
+    const hunted = result.hunted.length;
+    const activated = result.activated.length;
+    count.textContent = `${plural(hunted, "park")} hunted · ${activated} activated`;
+    showLegend([{ kind: "hunted", text: "park hunted" }, { kind: "activated", text: "park activated" }]);
+    info.textContent = hunted || activated ? "Tap a park for its name and QSO count." : "No POTA parks in the log yet.";
+    const unplaced = [...result.hunted, ...result.activated].filter((p) => p.latitude === null || p.longitude === null);
+    note.hidden = !unplaced.length && !result.unrecognized.length;
+    note.textContent = [
+      result.park_list === 0 && unplaced.length
+        ? "LabLog's POTA park list hasn't been loaded yet, so parks can't be placed (Menu, POTA park list)."
+        : unplaced.length ? `Not in the park list, so not on the map: ${unplaced.map((p) => p.reference).join(", ")}.` : "",
+      result.unrecognized.length ? `Also logged, not a park: ${result.unrecognized.map((u) => `${u.value} (${u.qsos})`).join(", ")}.` : "",
+    ].filter(Boolean).join(" ");
+    showMissing(null);
+  }
+
+  function describePark(p, kind) {
+    return [p.reference, p.name, `${plural(p.qsos, "QSO")} ${kind === "activated" ? "from it" : "with it"}`].filter(Boolean).join(" · ");
+  }
+
   // Where the station is, to centre the zone maps on it: the Engine's answer
   // for the world map, asked for one QSO.
   let home = undefined;
@@ -731,9 +909,11 @@
   // Which map an overlay calls for, from what its exchange asks for.
   function tabFor(overlay) {
     const received = overlay?.exchange?.received || [];
+    if (overlay?.program?.sig === "POTA") return "parks";
     if (received.some((p) => p.sections)) return "sections";
     if (received.some((p) => p.field === "CQZ")) return "cq";
     if (received.some((p) => p.field === "ITUZ")) return "itu";
+    if (received.some((p) => p.field === "GRIDSQUARE" || p.field === "VUCC_GRIDS")) return "grids";
     return "world";
   }
 
@@ -772,13 +952,15 @@
       try {
         if (tab === "world" || tab === "beam") await showPaths(tab === "beam");
         else if (tab === "sections") await showSections();
+        else if (tab === "grids") await showGrids();
+        else if (tab === "parks") await showParks();
         else await showZones(tab);
         if (tab !== wanted) return;
         view = kept && kept.w <= full.w ? kept : { ...full, tab };
         view.tab = tab;
         clampView();
         showView();
-        if (picked) pick(svg.querySelector(`[data-id="${picked}"], [data-zone="${picked}"]`));
+        if (picked) pick(svg.querySelector(`[data-id="${picked}"], [data-zone="${picked}"], [data-grid="${picked}"], [data-park="${picked}"]`));
         $("#map-error").textContent = "";
       } catch (e) {
         $("#map-error").textContent = `The map could not be updated: ${e.message}`;
@@ -917,6 +1099,25 @@
       target.classList.add("picked");
       picked = id;
       info.textContent = describeSection(shape, drawn.worked);
+      return;
+    }
+    const square = target.dataset && target.dataset.grid;
+    if (square && drawn.grids) {
+      const g = drawn.grids.find((x) => x.grid === square);
+      if (!g) return;
+      target.classList.add("picked");
+      picked = square;
+      info.textContent = `${g.grid}: ${plural(g.qsos, "QSO")}`;
+      return;
+    }
+    const parkPin = target.closest && target.closest("[data-park]");
+    if (parkPin && drawn.parks) {
+      const kind = parkPin.dataset.kind;
+      const p = drawn.parks[kind].find((x) => x.reference === parkPin.dataset.park);
+      if (!p) return;
+      parkPin.classList.add("picked");
+      picked = p.reference;
+      info.textContent = describePark(p, kind);
       return;
     }
     const zone = target.dataset && Number(target.dataset.zone);

@@ -282,7 +282,12 @@ LAYOUT = {
     "operation": None,
     "by_overlay": {},
     "world_qsos": 120,
-    "map_tabs": {"everyday": "beam", "cq-ww-ssb": "world"},
+    "map_tabs": {
+        "everyday": "beam",
+        "cq-ww-ssb": "world",
+        "jan-vhf": "grids",
+        "pota-hunt": "parks",
+    },
     "map_look": "light",
     "bio_open": True,
     "stats_open": False,

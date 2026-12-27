@@ -1125,6 +1125,37 @@ class LogStore:
         ).fetchall()
         return {str(value): int(count) for value, count in rows}
 
+    def fields_counts(
+        self, names: Sequence[str], operation: uuid.UUID | None = None
+    ) -> dict[tuple[str, ...], int]:
+        """How many current QSOs carry each combination of values of the ADIF fields ``names``.
+
+        Like :meth:`field_counts`, for several fields read together from each
+        QSO: the key holds one value per field, in capitals, ``""`` where the
+        QSO lacks it.
+        """
+        if not names:
+            return {}
+        values = ", ".join(
+            f"coalesce(upper(btrim(log.field_value(v.fields, %(f{i})s))), '')"
+            for i in range(len(names))
+        )
+        groups = ", ".join(str(i + 1) for i in range(len(names)))
+        rows = self._conn.execute(
+            f"""
+            SELECT {values}, count(*)
+            FROM log.qso q
+            JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            WHERE NOT q.deleted
+              AND (%(operation)s::text IS NULL OR %(operation)s::text
+                   = btrim(log.field_value(v.fields, 'APP_LOGLAB_OPERATION')))
+            GROUP BY {groups}
+            """,  # noqa: S608 - only placeholders and column numbers are formatted in
+            {f"f{i}": name for i, name in enumerate(names)}
+            | {"operation": None if operation is None else str(operation)},
+        ).fetchall()
+        return {tuple(str(x) for x in row[:-1]): int(row[-1]) for row in rows}
+
     def import_batch(self, import_id: int) -> ImportBatch:
         """An import's identity and original header.
 

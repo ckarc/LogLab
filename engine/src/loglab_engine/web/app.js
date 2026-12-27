@@ -47,7 +47,7 @@
   // overlay's, that names one of them puts the Map box where the first of
   // them was.
   const MAP_BOXES = new Set(["world", "cqzones", "ituzones"]);
-  const MAP_TABS = ["world", "beam", "sections", "cq", "itu"];
+  const MAP_TABS = ["world", "beam", "sections", "cq", "itu", "grids", "parks"];
   const MAP_LOOKS = ["dark", "light"];
   const WORLD_QSOS = 50; // how many of the latest QSOs the world map draws, until the operator chooses
   const MAX_WORLD_QSOS = 500;
