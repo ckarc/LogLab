@@ -266,10 +266,12 @@ class Layout(_Strict):
 class Entry(_Strict):
     """The New QSO box: the ADIF fields it asks for, in order.
 
-    With ``live``, the date and time are those of the moment the QSO is stored,
-    unless the operator typed them. Tab moves through the fields in order; with
-    ``store_after``, the Store QSO button comes right after that field instead
-    of after the last one.
+    Every QSO's date and time are those of the moment it is stored, unless the
+    operator typed them; ``live`` no longer changes that, and is only still
+    accepted so overlays saved with it load. Tab moves through the fields in order; with
+    ``store_after``, Tab out of that field stores the QSO (Shift+Tab does not),
+    and the Store QSO button comes right after it in Tab order instead of
+    after the last field.
     """
 
     fields: Annotated[tuple[FieldName, ...], Field(min_length=1, max_length=40)]
