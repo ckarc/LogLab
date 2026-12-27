@@ -50,7 +50,12 @@
 <body>
   <header class="bar">
     <span class="brand">LabLog</span>
-    <span class="bar-op"><span id="overlay-name" class="overlay-name" hidden></span><span id="op-countdown" class="op-countdown" hidden></span></span>
+    <span id="bar-op" class="bar-op" hidden>
+      <span id="overlay-name" class="overlay-name"></span><span id="op-countdown" class="op-countdown" hidden></span>
+      <button id="op-change" class="link op-change" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="op-picker">Change</button>
+      <button id="op-on-now" class="op-on-now" type="button" hidden></button>
+      <span id="op-picker" class="op-picker" role="menu" aria-label="Log as" hidden></span>
+    </span>
     <span id="who" class="who" hidden></span>
     <button id="agents-waiting" class="agents-waiting" type="button" title="A Station Agent is asking to join; open Station Agents" hidden></button>
     <button id="menu-open" class="link menu-open" type="button" aria-haspopup="dialog" hidden>Menu</button>
