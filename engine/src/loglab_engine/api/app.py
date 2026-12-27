@@ -126,6 +126,14 @@ from loglab_engine.reference.licenses import FCC_CREDIT, ISED_CREDIT
 from loglab_engine.reference.parks import PARKS_CREDIT, Park
 from loglab_engine.reference.refresh import Downloads, HttpDownloads, Refresher
 from loglab_engine.rig import Radio, RigBoard, RigMode, RigState, adif_mode, band_for
+from loglab_engine.serials import Event as SerialEvent
+from loglab_engine.serials import (
+    Reservation,
+    ReservationNotFoundError,
+    SerialConflictError,
+    SerialEngine,
+)
+from loglab_engine.serials.scope import ScopeError, scope_of
 from loglab_engine.store import (
     Actor,
     ArchivedError,
@@ -892,6 +900,83 @@ class QsoCreate(_Strict):
     fields: Annotated[list[AdifFieldModel], Field(min_length=1, max_length=MAX_FIELDS)]
     note: Note | None = None
     operation: OperationRef | None = None
+    # The QSO attempt that holds this QSO's sent serial number, in a contest
+    # that numbers its QSOs: the Engine logs that number in STX.
+    serial: Annotated[uuid.UUID, Field(strict=False)] | None = None
+
+
+class SerialAsk(_Strict):
+    """QSO attempts asking for serial numbers, and what the position is on.
+
+    Each attempt is a new QSO attempt's ID, made by the client. Asking again
+    for an attempt returns the number it already holds. More than one
+    attempt is a block, held ahead for when the Engine can't be reached;
+    only a contest whose template allows blocks takes more than one.
+    """
+
+    attempts: Annotated[
+        list[Annotated[uuid.UUID, Field(strict=False)]], Field(min_length=1, max_length=21)
+    ]
+    band: Band | None = None
+    mode: ModeName | None = None
+    submode: ModeName | None = None
+
+
+class SerialAbandon(_Strict):
+    """Why a serial number is being retired."""
+
+    reason: Annotated[str, StringConstraints(min_length=1, max_length=200)] | None = None
+
+
+class SerialOut(BaseModel):
+    """A serial number held by one QSO attempt, and where it stands."""
+
+    attempt: uuid.UUID
+    scope: str
+    number: int
+    position: str
+    reserved_at: datetime
+    state: str
+    qso_id: uuid.UUID | None
+    reason: str | None
+
+
+class SerialNextOut(BaseModel):
+    """The number a scope would hand out next; nothing is reserved."""
+
+    scope: str
+    number: int
+
+
+class SerialCounterOut(BaseModel):
+    """A scope's counter: the next number it hands out."""
+
+    scope: str
+    next_number: int
+
+
+class SerialStatusOut(BaseModel):
+    """An operation's serial numbers: whether it numbers its QSOs, its counters, every number."""
+
+    numbered: bool
+    scope: str | None
+    blocks: int
+    counters: list[SerialCounterOut]
+    numbers: list[SerialOut]
+
+
+class SerialEventOut(BaseModel):
+    """One step in a serial number's life."""
+
+    attempt: uuid.UUID
+    scope: str
+    number: int
+    position: str
+    kind: str
+    at: datetime
+    operator: str
+    qso_id: uuid.UUID | None
+    reason: str | None
 
 
 class QsoEdit(_Strict):
@@ -3780,19 +3865,216 @@ def create_qso(
     _require(conn, who, Permission.LOG)
     store = LogStore(conn)
     record = _record(body.fields)
+    held: tuple[uuid.UUID, Reservation] | None = None
     if body.operation is not None:
         made = _made({f.name.upper(): f.value for f in reversed(record.fields)})
         found, station, op = _station(conn, who, body.operation, made)
         _require_limits(op, found, record)
+        if body.serial is not None:
+            reservation = _serial_for(conn, found, op, body.serial, record)
+            station = replace(station, serial=reservation.number)
+            held = (op.id, reservation)
         record = stamp(record, found, station)
-    if body.id is None:
-        version, created = store.create_qso(record, actor=who, note=body.note), True
-    else:
-        version, created = store.enter_qso(record, actor=who, qso_id=body.id, note=body.note)
+    elif body.serial is not None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            "a serial number goes only with a QSO logged in an operation",
+        )
+    # The QSO and its serial number are kept together or not at all (Principle XIV).
+    with conn.transaction():
+        if body.id is None:
+            version, created = store.create_qso(record, actor=who, note=body.note), True
+        else:
+            version, created = store.enter_qso(record, actor=who, qso_id=body.id, note=body.note)
+        if held is not None:
+            SerialEngine(conn).commit(held[0], held[1].attempt, version.qso_id, actor=who)
     if not created:
         response.status_code = status.HTTP_200_OK
     sync.wake()
     return _written(version, created=created)
+
+
+def _serial_for(
+    conn: Conn, found: Overlay, op: Operation, attempt: uuid.UUID, record: Record
+) -> Reservation:
+    """The reserved serial number a new QSO in ``op`` is logged with.
+
+    The number must still be open (not abandoned, not used by another QSO),
+    and the QSO must be on what the number was reserved for: a 20 m number
+    is never logged on 40 m, where it could repeat one of 40 m's own.
+    """
+    if found.exchange is None or not found.exchange.numbered(op.sent):
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{op.name} doesn't send serial numbers",
+        )
+    reservation = SerialEngine(conn).get(op.id, attempt)
+    if reservation is None:
+        raise ReservationNotFoundError(f"no serial number is held for attempt {attempt}")
+    fields = _fields_of(record)
+    try:
+        scope = scope_of(found, fields, position=reservation.position, when=reservation.reserved_at)
+    except ScopeError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    if scope != reservation.scope:
+        msg = (
+            f"number {reservation.number} was handed out for {reservation.scope}, "
+            f"but the QSO is for {scope}"
+        )
+        raise HTTPException(status.HTTP_409_CONFLICT, msg)
+    typed = fields.get("STX", "").strip()
+    if typed and typed.lstrip("0") != str(reservation.number):
+        msg = f"the QSO says {typed} was sent, but its serial number is {reservation.number}"
+        raise HTTPException(status.HTTP_409_CONFLICT, msg)
+    return reservation
+
+
+def _serial_out(r: Reservation) -> SerialOut:
+    return SerialOut(
+        attempt=r.attempt,
+        scope=r.scope,
+        number=r.number,
+        position=r.position,
+        reserved_at=r.reserved_at,
+        state=r.state,
+        qso_id=r.qso_id,
+        reason=r.reason,
+    )
+
+
+def _numbered(conn: Conn, who: Actor, operation_id: uuid.UUID) -> tuple[Overlay, Operation]:
+    """The overlay and operation, refusing an operation that sends no serial numbers."""
+    found, _, op = _station(conn, who, OperationRef(id=operation_id), hours=False)
+    if found.exchange is None or not found.exchange.numbered(op.sent):
+        raise HTTPException(status.HTTP_409_CONFLICT, f"{op.name} doesn't send serial numbers")
+    return found, op
+
+
+def _ask_fields(body: SerialAsk) -> dict[str, str]:
+    fields: dict[str, str] = {}
+    for name, value in (("BAND", body.band), ("MODE", body.mode), ("SUBMODE", body.submode)):
+        if value:
+            fields[name] = value
+    return fields
+
+
+@api.post("/operations/{operation_id}/serials")
+def reserve_serials(
+    operation_id: uuid.UUID, body: SerialAsk, who: Signed, conn: Conn
+) -> list[SerialOut]:
+    """Hand each QSO attempt the next serial number, or the one it already holds.
+
+    The numbers come from the scope the contest's template sets (the whole
+    operation, the band, the mode, the position or the period), worked out
+    from the band and mode given and the signed-in position. A number is
+    handed out once, ever (brian's rules, 2026-12-27).
+    """
+    _require(conn, who, Permission.LOG)
+    found, op = _numbered(conn, who, operation_id)
+    serial = found.exchange.serial if found.exchange is not None else None
+    allowed = 1 + (serial.blocks if serial is not None else 0)
+    if len(body.attempts) > allowed:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{op.name} hands out at most {allowed} number(s) at a time",
+        )
+    try:
+        scope = scope_of(found, _ask_fields(body), position=who.station, when=datetime.now(UTC))
+    except ScopeError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    engine = SerialEngine(conn)
+    return [_serial_out(engine.reserve(op.id, a, scope, actor=who)) for a in body.attempts]
+
+
+@api.get("/operations/{operation_id}/serials")
+def serial_status(operation_id: uuid.UUID, who: Signed, conn: Conn) -> SerialStatusOut:
+    """Whether the operation numbers its QSOs, its counters, and every number handed out."""
+    _require(conn, who, Permission.VIEW)
+    op = OperationStore(conn).get(operation_id)
+    found = _find(conn, op.overlay)
+    serial = found.exchange.serial if found is not None and found.exchange is not None else None
+    numbered = found is not None and found.exchange is not None and found.exchange.numbered(op.sent)
+    engine = SerialEngine(conn)
+    return SerialStatusOut(
+        numbered=numbered,
+        scope=serial.scope if serial is not None and numbered else None,
+        blocks=serial.blocks if serial is not None and numbered else 0,
+        counters=[
+            SerialCounterOut(scope=c.scope, next_number=c.next_number)
+            for c in engine.counters(op.id)
+        ],
+        numbers=[_serial_out(r) for r in engine.reservations(op.id)],
+    )
+
+
+@api.get("/operations/{operation_id}/serials/next")
+def peek_serial(
+    operation_id: uuid.UUID,
+    who: Signed,
+    conn: Conn,
+    band: Annotated[Band | None, Query()] = None,
+    mode: Annotated[ModeName | None, Query()] = None,
+) -> SerialNextOut:
+    """The number this position would be handed next; nothing is reserved."""
+    _require(conn, who, Permission.VIEW)
+    found, op = _numbered(conn, who, operation_id)
+    ask = SerialAsk(attempts=[uuid.uuid4()], band=band, mode=mode)
+    try:
+        scope = scope_of(found, _ask_fields(ask), position=who.station, when=datetime.now(UTC))
+    except ScopeError as error:
+        raise HTTPException(status.HTTP_409_CONFLICT, str(error)) from error
+    return SerialNextOut(scope=scope, number=SerialEngine(conn).peek(op.id, scope))
+
+
+@api.get("/operations/{operation_id}/serials/audit")
+def serial_audit(operation_id: uuid.UUID, who: Signed, conn: Conn) -> list[SerialEventOut]:
+    """Every step of every serial number of the operation, in the order it happened."""
+    _require(conn, who, Permission.VIEW)
+    op = OperationStore(conn).get(operation_id)
+    return [_serial_event_out(e) for e in SerialEngine(conn).audit(op.id)]
+
+
+def _serial_event_out(e: SerialEvent) -> SerialEventOut:
+    return SerialEventOut(
+        attempt=e.attempt,
+        scope=e.scope,
+        number=e.number,
+        position=e.position,
+        kind=e.kind,
+        at=e.at,
+        operator=e.operator,
+        qso_id=e.qso_id,
+        reason=e.reason,
+    )
+
+
+@api.get("/operations/{operation_id}/serials/{attempt}")
+def get_serial(operation_id: uuid.UUID, attempt: uuid.UUID, who: Signed, conn: Conn) -> SerialOut:
+    """The serial number a QSO attempt holds, for a position that restarted or reconnected."""
+    _require(conn, who, Permission.VIEW)
+    found = SerialEngine(conn).get(operation_id, attempt)
+    if found is None:
+        raise ReservationNotFoundError(f"no serial number is held for attempt {attempt}")
+    return _serial_out(found)
+
+
+@api.post("/operations/{operation_id}/serials/{attempt}/transmitted")
+def serial_transmitted(
+    operation_id: uuid.UUID, attempt: uuid.UUID, who: Signed, conn: Conn
+) -> SerialOut:
+    """Record that the number may have gone out on the air."""
+    _require(conn, who, Permission.LOG)
+    return _serial_out(SerialEngine(conn).mark_transmitted(operation_id, attempt, actor=who))
+
+
+@api.post("/operations/{operation_id}/serials/{attempt}/abandon")
+def abandon_serial(
+    operation_id: uuid.UUID, attempt: uuid.UUID, body: SerialAbandon, who: Signed, conn: Conn
+) -> SerialOut:
+    """Retire the number for good: it is never handed out again (it may have been sent)."""
+    _require(conn, who, Permission.LOG)
+    reason = body.reason
+    return _serial_out(SerialEngine(conn).abandon(operation_id, attempt, actor=who, reason=reason))
 
 
 def _contact(record: Record) -> tuple[str, datetime, str, str] | None:
@@ -4608,6 +4890,8 @@ _STATUS_FOR: Final[tuple[tuple[type[StoreError], int], ...]] = (
     (LabProfileNotFoundError, status.HTTP_404_NOT_FOUND),
     (LabProfileMovedError, status.HTTP_409_CONFLICT),
     (OperationNotFoundError, status.HTTP_404_NOT_FOUND),
+    (ReservationNotFoundError, status.HTTP_404_NOT_FOUND),
+    (SerialConflictError, status.HTTP_409_CONFLICT),
     (QsoExistsError, status.HTTP_409_CONFLICT),
     (ArchivedError, status.HTTP_409_CONFLICT),
     (StaleVersionError, status.HTTP_409_CONFLICT),

@@ -208,11 +208,31 @@ LabLog:
 | Everyday logging | General logging, a world map with paths to your latest QSOs, no dupe check |
 | ARRL Field Day | Class and section exchange, dupe check, section map, Field Day points |
 | Winter Field Day | The same for WFD |
-| ARRL Sweepstakes CW, Phone | The Sweepstakes exchange, dupe check, section map |
+| ARRL Sweepstakes CW, Phone | The Sweepstakes exchange with serial numbers, dupe check, section map |
+| ARRL 10 Meter Contest | State or province, or a serial number from DX stations; dupe check per mode |
+| ARRL RTTY Roundup | The same exchange, RTTY only; dupe check per band |
 | CQ WW DX CW, SSB | CQ zone exchange, dupe check, CQ zone map |
 | IARU HF World Championship | ITU zone exchange, dupe check, ITU zone map |
 
 With no operation picked, you log everyday QSOs as your own call.
+
+### Serial numbers
+
+In a contest that numbers its QSOs, New QSO shows **Send** and the number to
+send, before you start the contact. The Engine hands out every number, so two
+positions never get the same one. The QSO is stored with exactly the number
+shown, and the next number appears.
+
+- **Esc after typing a call** retires the number, because it may have gone
+  out on the air. It is never handed out again, so it stays a gap. Esc on an
+  empty form keeps the number.
+- **No serial: Engine unreachable** means this position can't get a number.
+  A number already shown still goes with the QSO you are making.
+- Deleting a QSO leaves its number as a gap; nothing is renumbered.
+- In the 10 Meter contest and the RTTY Roundup, only DX stations send a
+  serial number. When setting up the operation, pick where your station is.
+  The **State or serial** box takes either: `KS` is logged as a state, `123`
+  as the other station's serial number.
 
 ### Setting up a practice operation
 
