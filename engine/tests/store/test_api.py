@@ -295,6 +295,7 @@ LAYOUT = {
     "auto_expand": ["profile"],
     "distance_unit": "km",
     "log_mine": False,
+    "stats_mine": True,
 }
 
 
@@ -326,7 +327,7 @@ def test_a_layout_belongs_to_the_operator_wherever_they_sign_in(
             "auto_expand": ["stats", "profile", "onair"],
             "distance_unit": "mi",
         }
-        | {"log_mine": True}
+        | {"log_mine": True, "stats_mine": False}
     }
 
 

@@ -123,6 +123,46 @@ def test_operators_are_tallied_with_their_points() -> None:
     ]
 
 
+def test_me_counts_only_my_qsos() -> None:
+    """Narrowed to K9KSU: rate, hours, bands and points are K9KSU's alone."""
+    qsos = [
+        _qso("W1AW", 1, operator="K9KSU"),
+        _qso("K1ABC", 2, operator="W0XYZ", mode="SSB"),
+        _qso("N0XYZ", 3, operator="K9KSU", mode="FT8", section="CO"),
+    ]
+    stats = operation_stats(
+        _fd(), qsos, starts_at=START, ends_at=END, now=START + timedelta(hours=1), only="k9ksu"
+    )
+    assert (stats.qsos, stats.counted, stats.dupes, stats.score) == (2, 2, 0, 4)
+    assert stats.by_mode == {"CW": 1, "Digital": 1}
+    assert [o.operator for o in stats.operators] == ["K9KSU"]
+    assert sum(h.qsos for h in stats.hourly) == 2
+    assert stats.sections_worked == 2
+
+
+def test_with_me_a_teammates_earlier_qso_still_makes_mine_a_dupe() -> None:
+    """The contest scores the team's one log, so my repeat of W0XYZ's contact is a dupe."""
+    qsos = [_qso("W1AW", 1, operator="W0XYZ"), _qso("W1AW", 2, operator="K9KSU")]
+    now = START + timedelta(hours=1)
+    me = operation_stats(_fd(), qsos, starts_at=START, ends_at=END, now=now, only="K9KSU")
+    assert (me.qsos, me.counted, me.dupes, me.score) == (1, 0, 1, 0)
+    them = operation_stats(_fd(), qsos, starts_at=START, ends_at=END, now=now, only="W0XYZ")
+    assert (them.qsos, them.counted, them.dupes, them.score) == (1, 1, 0, 2)
+
+
+def test_with_me_qsos_logged_for_me_by_someone_else_are_mine() -> None:
+    """A QSO's OPERATOR says who made it, whoever typed it in."""
+    typed = Logged(
+        fields={"CALL": "W1AW", "BAND": "20m", "MODE": "CW", "OPERATOR": "K9KSU"},
+        qso_start=START + timedelta(minutes=1),
+        operator="W0XYZ",
+    )
+    stats = operation_stats(
+        _fd(), [typed], starts_at=START, ends_at=END, now=START + timedelta(hours=1), only="K9KSU"
+    )
+    assert stats.qsos == 1
+
+
 def test_sections_worked_are_counted_once() -> None:
     """Two QSOs with Kansas and one with Connecticut are two sections."""
     qsos = [_qso("A1A", 1), _qso("B1B", 2), _qso("C1C", 3, section="CT")]

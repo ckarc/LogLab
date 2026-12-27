@@ -94,7 +94,14 @@
         "field": "CLASS",
         "label": "Category and class",
         "hint": "Like 2O",
-        "pattern": "^[1-9][0-9]?[HIOM]$"
+        "pattern": "^[1-9][0-9]?[HIOM]$",
+        "counted": true,
+        "choices": [
+          {"code": "H", "name": "Home: inside a permanent livable residence"},
+          {"code": "I", "name": "Indoor: away from home, in an insulated building on a foundation"},
+          {"code": "O", "name": "Outdoor: partly or fully exposed shelter, tent, pavilion"},
+          {"code": "M", "name": "Mobile: RV, car, van, trailer, boat or other mobile structure"}
+        ]
       },
       {
         "key": "section",
@@ -105,6 +112,10 @@
         "also": [
           "MX",
           "DX"
+        ],
+        "choices": [
+          {"code": "MX", "name": "Mexico"},
+          {"code": "DX", "name": "Outside the US, Canada and Mexico"}
         ]
       }
     ]
