@@ -172,13 +172,16 @@
     return days ? `${days}d ${clock}` : clock;
   }
 
-  // An operation's hours, short enough for the label: "Jan 30 1600 – Jan 31 2159".
+  // An operation's hours, short enough for the label: "Jan 30 1600 – Jan 31 2159",
+  // with the year when it isn't this year: "Jan 23 2027 1600 – Jan 24 2027 2159".
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   function shortHours(op) {
+    const thisYear = new Date().getUTCFullYear();
     const at = (iso) => {
       const d = new Date(iso);
       const hhmm = `${String(d.getUTCHours()).padStart(2, "0")}${String(d.getUTCMinutes()).padStart(2, "0")}`;
-      return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${hhmm}`;
+      const year = d.getUTCFullYear() === thisYear ? "" : ` ${d.getUTCFullYear()}`;
+      return `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}${year} ${hhmm}`;
     };
     if (op.starts_at && op.ends_at) return `${at(op.starts_at)} – ${at(op.ends_at)}`;
     if (op.starts_at) return `from ${at(op.starts_at)}`;
@@ -341,6 +344,7 @@
       setup[`${end}_day`].value = at.slice(0, 10);
       setup[`${end}_time`].value = at.slice(11, 16).replace(":", "");
     }
+    startDay = setup.starts_day.value;
     renderSent(op ? op.sent : {});
     dialog.showModal();
   }
@@ -356,7 +360,10 @@
     hours.hidden = Boolean(chosen?.program) && !(editing?.starts_at || editing?.ends_at);
     if (hours.hidden) {
       for (const end of ["starts", "ends"]) setup[`${end}_day`].value = setup[`${end}_time`].value = "";
+    } else if (!editing && !hoursTyped()) {
+      defaultHours();
     }
+    showWhen();
     const box = $("#op-sent");
     box.replaceChildren();
     for (const part of chosen?.exchange?.sent || []) {
@@ -370,6 +377,7 @@
       input.placeholder = part.hint;
       input.value = values[part.key] || "";
       label.append(`${part.label} `, input);
+      pickFrom(part, input);
       // A park reference shows the park's name from LabLog's own park list.
       if (chosen.program && part.key === "park") {
         const name = document.createElement("span");
@@ -380,6 +388,23 @@
         window.LabLogParks.nameInto(input.value, name);
       }
       box.append(label);
+    }
+  }
+
+  // A part with a fixed set of values (sections, or the overlay's own
+  // choices) is a pick list that offers only those values.
+  let sectionList = null;
+  function pickFrom(part, input) {
+    const Picklist = window.LabLogPicklist;
+    if (part.sections) {
+      const named = new Map((part.choices || []).map((c) => [c.code, c.name]));
+      const also = (part.also || []).map((code) => ({ code, name: named.get(code) || code }));
+      sectionList ||= LabLog.api("GET", "/sections").then((r) => r.sections.map((s) => ({ code: s.code, name: s.name })));
+      sectionList.then((sections) => {
+        if (input.isConnected) Picklist.attach(input, Picklist.fixed([...sections, ...also]));
+      }, () => { sectionList = null; }); // can't load the list: the box stays plain, and the Engine checks
+    } else if (part.choices?.length) {
+      Picklist.attach(input, part.counted ? Picklist.counted(part.choices) : Picklist.fixed(part.choices));
     }
   }
 
@@ -444,6 +469,72 @@
       refreshLog();
     } catch (e) {
       error.textContent = e.message;
+    }
+  }
+
+  // A new operation starts out running today, all day in UTC (Principle VIII),
+  // so it takes QSOs the moment it is saved.
+  function defaultHours() {
+    const today = new Date().toISOString().slice(0, 10);
+    setup.starts_day.value = setup.ends_day.value = startDay = today;
+    setup.starts_time.value = "0000";
+    setup.ends_time.value = "2359";
+  }
+
+  function hoursTyped() {
+    return ["starts_day", "starts_time", "ends_day", "ends_time"].some((name) => setup[name].value.trim());
+  }
+
+  // The end day follows the start day until it's set to a later day of its own.
+  let startDay = "";
+  function followStart() {
+    const start = setup.starts_day.value;
+    const end = setup.ends_day.value;
+    if (start && (!end || end === startDay || end < start)) setup.ends_day.value = start;
+    startDay = start;
+    showWhen();
+  }
+
+  // Under the hours, in words with the weekday and year, when the operation
+  // takes QSOs, and a warning when it won't take one made now.
+  const DAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const spelled = (iso) => {
+    const d = new Date(iso);
+    return `${DAYS[d.getUTCDay()]} ${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()} ${d.getUTCFullYear()} ` +
+      `${iso.slice(11, 13)}${iso.slice(14, 16)} UTC`;
+  };
+  function showWhen() {
+    const line = $("#op-when");
+    line.classList.remove("warn");
+    if ($("#op-hours").hidden) {
+      line.textContent = "";
+      return;
+    }
+    let starts, ends;
+    try {
+      starts = moment("starts", "start");
+      ends = moment("ends", "end");
+    } catch {
+      line.textContent = "";
+      return;
+    }
+    const now = Date.now();
+    if (!starts && !ends) {
+      line.textContent = "No hours: QSOs can be logged in it any time.";
+    } else if (starts && ends && Date.parse(ends) <= Date.parse(starts)) {
+      line.textContent = "The end must come after the start.";
+      line.classList.add("warn");
+    } else if (starts && now < Date.parse(starts)) {
+      line.textContent = `Not open yet: it takes QSOs from ${spelled(starts)}${ends ? ` to ${spelled(ends)}` : ""}. ` +
+        "A QSO logged in it before then is refused.";
+      line.classList.add("warn");
+    } else if (ends && now > Date.parse(ends)) {
+      line.textContent = `Over: it took QSOs ${starts ? `from ${spelled(starts)} ` : ""}until ${spelled(ends)}. ` +
+        "A QSO made now is refused.";
+      line.classList.add("warn");
+    } else {
+      line.textContent = `Open now: it takes QSOs ${starts ? `from ${spelled(starts)} ` : ""}` +
+        `${ends ? `until ${spelled(ends)}` : "with no end"}.`;
     }
   }
 
@@ -556,6 +647,8 @@
   $("#op-new").addEventListener("click", () => openSetup(null));
   $("#op-edit").addEventListener("click", () => openSetup(operation));
   setup.overlay.addEventListener("change", () => renderSent({}));
+  setup.starts_day.addEventListener("input", followStart);
+  for (const name of ["starts_time", "ends_day", "ends_time"]) setup[name].addEventListener("input", showWhen);
   setup.addEventListener("submit", (event) => saveSetup(event));
   $("#op-end").addEventListener("click", (event) => {
     if (editing && confirm(`End ${editing.name}? Its QSOs stay in the log; no new QSOs can be logged in it.`)) saveSetup(event, true);

@@ -18,6 +18,7 @@
   <link rel="stylesheet" href="/static/stats.css">
   <link rel="stylesheet" href="/static/licenses.css">
   <link rel="stylesheet" href="/static/parks.css">
+  <link rel="stylesheet" href="/static/picklist.css">
   <link rel="stylesheet" href="/static/radio.css">
   <link rel="stylesheet" href="/static/agents.css">
   <link rel="stylesheet" href="/static/lab-stock.css">
@@ -30,6 +31,7 @@
   <script src="/static/world.js" defer></script>
   <script src="/static/zones.js" defer></script>
   <script src="/static/lotw.js" defer></script>
+  <script src="/static/picklist.js" defer></script>
   <script src="/static/overlay.js" defer></script>
   <script src="/static/overlay-editor.js" defer></script>
   <script src="/static/profile.js" defer></script>
@@ -441,6 +443,7 @@
         <label>Ends on (UTC) <input name="ends_day" type="date"></label>
         <label>at <input name="ends_time" maxlength="5" inputmode="numeric" placeholder="HHMM, like 2059"></label>
       </div>
+      <p id="op-when" class="hint" aria-live="polite"></p>
       <p id="op-period" class="hint"></p>
       <label class="inline" id="op-practice-field"><input type="checkbox" name="practice"> Practice: for trying LabLog. Its QSOs never go to LoTW or QRZ.com. This can't be changed later.</label>
       <label id="op-gota-field">GOTA call <input name="gota_call" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="optional; must differ from the station call"></label>
