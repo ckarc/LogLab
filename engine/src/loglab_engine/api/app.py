@@ -125,6 +125,7 @@ from loglab_engine.reference import Place as MapPlace
 from loglab_engine.reference.licenses import FCC_CREDIT, ISED_CREDIT
 from loglab_engine.reference.parks import PARKS_CREDIT, Park
 from loglab_engine.reference.refresh import Downloads, HttpDownloads, Refresher
+from loglab_engine.reference.worked import tally_grids, tally_parks
 from loglab_engine.rig import Radio, RigBoard, RigMode, RigState, adif_mode, band_for
 from loglab_engine.serials import Event as SerialEvent
 from loglab_engine.serials import (
@@ -1024,7 +1025,7 @@ SortKey = Annotated[
 TableId = Literal["log", "profile"]
 # The Map box's tabs (web/maps.js). The world, section and zone maps were
 # once boxes of their own; layouts saved then still name them as modules.
-MapTab = Literal["world", "beam", "sections", "cq", "itu"]
+MapTab = Literal["world", "beam", "sections", "cq", "itu", "grids", "parks"]
 MAX_MAP_TABS: Final = 16
 # A panel inside a module, which the operator places on one side of the
 # module's main content: the map's list of sections or zones still to work.
@@ -1470,6 +1471,52 @@ class PlaceOut(BaseModel):
 
     lat: float
     lon: float
+
+
+class GridOut(BaseModel):
+    """One grid square (four characters, like ``EM18``) and how many QSOs are in it."""
+
+    grid: str
+    qsos: int
+
+
+class GridsOut(BaseModel):
+    """Every grid square the log has a QSO in, from ``GRIDSQUARE`` and ``VUCC_GRIDS``.
+
+    ``unrecognized`` lists the values that name no grid square;
+    ``without_grid`` counts QSOs with neither field.
+    """
+
+    grids: list[GridOut]
+    worked: int
+    unrecognized: list[ValueCount]
+    without_grid: int
+
+
+class WorkedParkOut(BaseModel):
+    """A park with QSOs, and where it is when the park list knows it."""
+
+    reference: str
+    name: str | None
+    latitude: float | None
+    longitude: float | None
+    qsos: int
+
+
+class WorkedParksOut(BaseModel):
+    """Parks on the Air parks in the log.
+
+    ``hunted``: the other station's parks (``POTA_REF``); ``activated``: the
+    logging station's own (``MY_POTA_REF``). A park the local park list does
+    not have comes with no name or place. ``unrecognized`` lists values that
+    name no park; ``park_list`` is how many parks the local list holds (none
+    until it is first downloaded).
+    """
+
+    hunted: list[WorkedParkOut]
+    activated: list[WorkedParkOut]
+    unrecognized: list[ValueCount]
+    park_list: int
 
 
 class PathOut(BaseModel):
@@ -2155,6 +2202,71 @@ def list_zones(
         worked=len(tally.worked),
         unrecognized=[ValueCount(value=v, qsos=n) for v, n in sorted(tally.unrecognized.items())],
         without_zone=tally.without_zone,
+    )
+
+
+@api.get("/grids")
+def list_grids(
+    who: Signed,
+    conn: Conn,
+    operation: Annotated[uuid.UUID | None, Query()] = None,
+) -> GridsOut:
+    """The grid squares with current QSOs, each with how many.
+
+    This is what the Map box's Grids tab fills in. Deleted QSOs do not count;
+    with ``operation``, only the QSOs logged in that operation do.
+    """
+    _require(conn, who, Permission.VIEW)
+    tally = tally_grids(LogStore(conn).fields_counts(("GRIDSQUARE", "VUCC_GRIDS"), operation))
+    return GridsOut(
+        grids=[GridOut(grid=g, qsos=n) for g, n in sorted(tally.worked.items())],
+        worked=len(tally.worked),
+        unrecognized=[ValueCount(value=v, qsos=n) for v, n in sorted(tally.unrecognized.items())],
+        without_grid=tally.without,
+    )
+
+
+@api.get("/worked-parks")
+def list_worked_parks(
+    who: Signed,
+    conn: Conn,
+    operation: Annotated[uuid.UUID | None, Query()] = None,
+) -> WorkedParksOut:
+    """The POTA parks with current QSOs: hunted and activated, each with how many.
+
+    This is what the Map box's Parks tab draws. Places come from the local
+    park list (Principle V). Deleted QSOs do not count; with ``operation``,
+    only the QSOs logged in that operation do.
+    """
+    _require(conn, who, Permission.VIEW)
+    log = LogStore(conn)
+    parks = ParkStore(conn)
+    hunted = tally_parks(log.fields_counts(("POTA_REF", "SIG", "SIG_INFO"), operation))
+    activated = tally_parks(log.fields_counts(("MY_POTA_REF", "MY_SIG", "MY_SIG_INFO"), operation))
+
+    def out(worked: Mapping[str, int]) -> list[WorkedParkOut]:
+        rows = []
+        for reference, qsos in sorted(worked.items()):
+            park = parks.find(reference)
+            rows.append(
+                WorkedParkOut(
+                    reference=reference,
+                    name=None if park is None else park.name,
+                    latitude=None if park is None else park.latitude,
+                    longitude=None if park is None else park.longitude,
+                    qsos=qsos,
+                )
+            )
+        return rows
+
+    unrecognized = dict(hunted.unrecognized)
+    for value, n in activated.unrecognized.items():
+        unrecognized[value] = unrecognized.get(value, 0) + n
+    return WorkedParksOut(
+        hunted=out(hunted.worked),
+        activated=out(activated.worked),
+        unrecognized=[ValueCount(value=v, qsos=n) for v, n in sorted(unrecognized.items())],
+        park_list=parks.state().parks,
     )
 
 
