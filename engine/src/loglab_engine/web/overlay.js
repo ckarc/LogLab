@@ -127,17 +127,103 @@
     return { modules, tables: { log: { columns: [...o.layout.log_columns], sort: "entered", descending: true } } };
   }
 
-  // The operation and the call QSOs are made as, beside New QSO's title.
+  // The operation and the call QSOs are made as, in the middle of the top
+  // bar; with none picked, plainly "Everyday logging" as the operator's call.
   function showLoggingAs() {
     const name = $("#overlay-name");
     const gota = Boolean(LabLog.layout().operation?.gota && operation?.gota_call);
-    name.hidden = !operation;
+    $("#bar-op").hidden = !LabLog.session();
+    name.classList.toggle("everyday", !operation);
     if (operation) {
       const when = shortHours(operation);
       name.textContent = `${operation.name}${operation.practice ? " (practice)" : ""} · ${gota ? `GOTA ${callText(operation.gota_call)}` : callText(operation.station_call)}${when ? ` · ${when}` : ""}`;
+    } else {
+      name.textContent = `Everyday logging as ${callText(LabLog.session()?.operator || "yourself")}`;
     }
     tick();
   }
+
+  // Operations whose hours are on right now. Logging everyday while one is
+  // on is most likely a missed pick, so the top bar offers it (never forces
+  // it: everyday logging during an event is allowed). Practice operations
+  // and ones with no start time are left out, so they never nag.
+  function onNow() {
+    const now = Date.now();
+    return operations.filter((op) => !op.practice && op.starts_at && Date.parse(op.starts_at) <= now &&
+      (!op.ends_at || now <= Date.parse(op.ends_at)));
+  }
+
+  const onNowButton = $("#op-on-now");
+  function offerOnNow() {
+    const on = operation ? [] : onNow();
+    onNowButton.hidden = on.length === 0;
+    const text = on.length === 1 ? `${on[0].name} is on now: log in it` : `${on.length} operations are on now: pick one`;
+    if (on.length && onNowButton.textContent !== text) onNowButton.textContent = text;
+  }
+  onNowButton.addEventListener("click", () => {
+    const on = onNow();
+    if (on.length === 1) useOperation(on[0], false);
+    else openPicker();
+  });
+
+  // -- Change: pick what to log as, from the top bar ---------------------------
+
+  const picker = $("#op-picker");
+  const changeButton = $("#op-change");
+
+  function choices() {
+    const list = [{ op: null, gota: false, text: `Everyday logging as ${callText(LabLog.session()?.operator || "yourself")}` }];
+    for (const op of operations) {
+      const label = `${op.name}${op.practice ? " (practice)" : ""}`;
+      list.push({ op, gota: false, text: `${label} as ${callText(op.station_call)}` });
+      if (op.gota_call) list.push({ op, gota: true, text: `${label}, GOTA station, as ${callText(op.gota_call)}` });
+    }
+    return list;
+  }
+
+  async function openPicker() {
+    await load(); // another position may have set up or ended one since
+    const gotaNow = Boolean(LabLog.layout().operation?.gota && operation?.gota_call);
+    picker.replaceChildren();
+    for (const choice of choices()) {
+      const current = choice.op?.id === operation?.id && choice.gota === gotaNow;
+      const item = Object.assign(document.createElement("button"), {
+        type: "button", className: `op-pick${current ? " current" : ""}`, textContent: choice.text,
+      });
+      item.setAttribute("role", "menuitemradio");
+      item.setAttribute("aria-checked", String(current));
+      item.addEventListener("click", () => {
+        closePicker();
+        if (!current) useOperation(choice.op, choice.gota);
+      });
+      picker.append(item);
+    }
+    picker.hidden = false;
+    changeButton.setAttribute("aria-expanded", "true");
+    (picker.querySelector(".current") || picker.firstElementChild)?.focus();
+  }
+
+  function closePicker() {
+    picker.hidden = true;
+    changeButton.setAttribute("aria-expanded", "false");
+  }
+
+  changeButton.addEventListener("click", () => (picker.hidden ? openPicker() : closePicker()));
+  document.addEventListener("click", (event) => {
+    if (!picker.hidden && !event.target.closest("#bar-op")) closePicker();
+  });
+  document.addEventListener("keydown", (event) => {
+    if (event.key !== "Escape" || picker.hidden) return;
+    closePicker();
+    changeButton.focus();
+  });
+  picker.addEventListener("keydown", (event) => {
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    const items = [...picker.children];
+    const at = items.indexOf(document.activeElement);
+    items[(at + (event.key === "ArrowDown" ? 1 : items.length - 1)) % items.length]?.focus();
+  });
 
   // A countdown beside the label: to the start until the operation begins,
   // then to its end. The last hour shows in red.
@@ -160,6 +246,7 @@
     countdown.hidden = !text;
     countdown.textContent = text;
     countdown.classList.toggle("soon", left !== null && left < 3600e3 && text.startsWith("ends"));
+    offerOnNow();
   }
   setInterval(tick, 1000);
 

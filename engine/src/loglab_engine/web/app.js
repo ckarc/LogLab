@@ -1712,6 +1712,7 @@
     $("#app").hidden = true;
     $("#who").hidden = true;
     $("#menu-open").hidden = true;
+    $("#bar-op").hidden = true; // no operation, nor everyday logging, until someone signs in
     if ($("#menu-dialog").open) $("#menu-dialog").close();
     arrange(false);
     clearTimeout(saveTimer);
