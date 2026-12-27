@@ -117,6 +117,7 @@
   ]);
 
   const $ = (selector, root = document) => root.querySelector(selector);
+  const Offline = window.LabLogOffline; // this browser's copy of the log (offline.js)
   let session = null;
   let current = null; // the QSO open in the detail window
   let selected = null; // the QSO selected (highlighted) in the Log
@@ -135,16 +136,28 @@
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (session) headers.Authorization = `Bearer ${session.token}`;
+    // With no Engine, what this browser kept of its last answer will do for
+    // what the page needs to open (offline.js).
+    const unreached = async () => {
+      Offline.unreachable(path);
+      const kept = await Offline.keptAnswer(method, path);
+      if (kept !== undefined) return kept;
+      throw new ApiError(0, "The Engine cannot be reached. Nothing was changed.");
+    };
+    if (Offline.skip(method, path)) return unreached();
+    const patience = Offline.patience(method, path);
     let response;
     try {
       response = await fetch(`/api/v1${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: patience ? AbortSignal.timeout(patience) : undefined,
       });
     } catch {
-      throw new ApiError(0, "The Engine cannot be reached. Nothing was changed.");
+      return unreached();
     }
+    if (Offline.isGateway(response.status)) return unreached();
     if (response.status === 401 && session) {
       forget();
       showSignIn("Your session has ended. Sign in again.");
@@ -152,8 +165,11 @@
     }
     if (response.status === 204) return null;
     if (response.ok && answered) answered(response);
-    const data = await response.json().catch(() => null);
+    const data = await response.json().catch(() => undefined);
     if (!response.ok) throw new ApiError(response.status, describe(data) || response.statusText);
+    if (data === undefined) return unreached(); // cut off partway through the answer
+    Offline.reached();
+    Offline.keepAnswer(method, path, data);
     return data;
   }
 
@@ -357,6 +373,7 @@
 
   let layout = structuredClone(DEFAULT_LAYOUT);
   let saveTimer = null;
+  let layoutOwed = false; // the layout was changed while the Engine was out of reach
 
   const moduleEl = (id) => $(`.module[data-module="${id}"]`);
 
@@ -742,8 +759,11 @@
       if (!session) return;
       try {
         await api("PUT", "/layout", layout);
+        layoutOwed = false;
         $("#arrange-hint").classList.remove("error");
       } catch (e) {
+        layoutOwed = e.status === 0; // saved once the Engine is back
+        if (layoutOwed) Offline.keepAnswer("GET", "/layout", { layout });
         $("#arrange-hint").textContent = `Your layout was not saved: ${e.message}`;
         $("#arrange-hint").classList.add("error");
       }
@@ -1906,6 +1926,7 @@
   }
 
   async function signOut() {
+    await Offline.signOut();
     try { await api("DELETE", "/sessions/current"); } catch { /* already ended */ }
     forget();
     closeDetail();
@@ -2053,7 +2074,9 @@
     // Into the journal before it goes anywhere (Principle XV).
     const journaled = writeJournal([...readJournal(), entry]);
     try {
-      const result = journaled ? await send(entry) : await api("POST", "/qsos", body(entry));
+      // With the Engine known to be out of reach, there is no waiting for it.
+      if (journaled && Offline.out()) renderJournal();
+      const result = !journaled ? await api("POST", "/qsos", body(entry)) : Offline.out() ? null : await send(entry);
       if (result === null) {
         // Not confirmed yet: this stays on screen (Principle XV).
         notice.textContent = `${summary(entry)} is saved in this browser but not logged yet: ` +
@@ -2221,12 +2244,28 @@
     try {
       qsos = await api("GET", `/qsos?${params}`, undefined, (response) => { mark = response.headers.get("LabLog-Log-Mark"); });
     } catch (e) {
+      const copied = e.status === 0 && !$("#show-deleted").checked
+        ? await Offline.log({ sort: order.sort, descending: order.descending, call, mine: inOperation && layout.log_mine ? session?.operator : null }) : null;
       if (ask !== logAsked) return;
-      $("#count").textContent = e.message;
+      if (!copied) {
+        $("#count").textContent = e.message;
+        return;
+      }
+      showLog(copied.qsos);
+      $("#count").textContent = `${copied.qsos.length} shown from this browser's copy, as of ${utcTime(copied.asOf)} UTC: the Engine can't be reached`;
       return;
     }
     if (ask !== logAsked) return; // asked again since: that answer is the one to show
     logMark = mark;
+    showLog(qsos);
+    // A QSO the Engine once gave this browser and no longer has: said, not hidden.
+    const unheld = Offline.unheld();
+    $("#count").textContent = `${qsos.length === 100 ? "first 100" : qsos.length} shown${unheld ? ` · ${unheld} more kept only in this browser` : ""}`;
+    // Other modules that show the log (map.js) follow it.
+    document.dispatchEvent(new CustomEvent("loglab:log-loaded"));
+  }
+
+  function showLog(qsos) {
     logTable.render(qsos, (row, qso) => {
       if (qso.deleted) row.className = "deleted";
       row.dataset.qso = qso.id;
@@ -2234,10 +2273,7 @@
       // A click selects the row (the station profile follows it); a second click lets it go.
       row.addEventListener("click", () => selectQso(selected && selected.id === qso.id ? null : qso));
     });
-    $("#count").textContent = `${qsos.length === 100 ? "first 100" : qsos.length} shown`;
     $("#count").title = logTable.describeSort();
-    // Other modules that show the log (map.js) follow it.
-    document.dispatchEvent(new CustomEvent("loglab:log-loaded"));
   }
 
   // -- Boxes that grow ----------------------------------------------------
@@ -2875,6 +2911,13 @@
     for (const type of ["input", "scroll", "keyup", "select"]) {
       callInput.addEventListener(type, () => showCallZeros(callInput));
     }
+    // The Engine is back: send what waited, and show the log as it now stands.
+    document.addEventListener("loglab:engine-back", async () => {
+      if (!session || $("#app").hidden) return;
+      if (layoutOwed) saveLayout();
+      await flushJournal();
+      loadLog();
+    });
     $("#send-now").addEventListener("click", flushJournal);
     window.addEventListener("online", flushJournal);
     setInterval(flushJournal, RETRY_MS);
@@ -2980,11 +3023,17 @@
       const me = await api("GET", "/sessions/current");
       session = { ...session, permissions: me.permissions };
       showApp();
-    } catch {
+    } catch (e) {
       if (!$("#sign-in").hidden) return;
-      showSignIn();
+      // With no Engine to ask, whoever was signed in here goes on: the page
+      // shows this browser's copy, and QSOs wait in the journal. The Engine
+      // checks the session again before it takes any of them (Principle XXI).
+      const current = !session?.expires_at || Date.parse(session.expires_at) > Date.now();
+      if (e.status === 0 && current && Array.isArray(session?.permissions)) showApp();
+      else showSignIn();
     }
   }
 
+  Offline.connect({ api, session: () => session, layout: () => layout, journal: readJournal });
   start();
 })();

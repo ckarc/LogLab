@@ -136,6 +136,19 @@ own reference is at `/api/docs`.
   /api/v1/events` passes that on, with the station's radio, as one JSON line
   per change; the page then reads the log again. A page that lost the Engine
   catches up when it is back.
+- Each browser keeps a copy of the log for when the Engine is out of reach
+  (`web/offline.js`): every operator's QSOs in the operation logged in, or
+  the latest 100 with none. `GET /api/v1/log-copy` gives it, and after that
+  only what changed. Meanwhile the Log is shown and dupes are checked from
+  the copy, together with the QSOs waiting in the journal, and both say so.
+  The Engine's log stays the authority (Principle II): the copy is never
+  sent back. A copied QSO is let go of (another operation is picked, the
+  operator signs out, the QSO changed) only once `POST
+  /api/v1/log-copy/not-held` confirms that the database holds that exact
+  version; one it does not hold is kept, and the Log says how many there
+  are. The page itself also opens with the Engine out of reach
+  (`web/sw.js`), but browsers allow that only over HTTPS or at
+  `127.0.0.1`/`localhost`, not at a plain `http://` network address.
 - A QSO waiting in the journal is sent only by the operator who typed it, at
   the same station (Principle XXI).
 - The top bar holds only LabLog, who is signed in, and **Menu**. Menu opens

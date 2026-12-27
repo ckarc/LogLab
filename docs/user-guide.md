@@ -132,7 +132,11 @@ clears for the next one.
 - If the server can't be reached, a **Not logged yet** panel appears in the
   corner. Your browser keeps those QSOs and sends them by itself when it
   can; **Send now** tries straight away. Nothing is lost and nothing is
-  logged twice. Don't close the browser's data while QSOs are waiting there.
+  logged twice. Don't clear the browser's data while QSOs are waiting there.
+- While the server can't be reached, the Log and the dupe warning go on
+  working from a copy of the current operation's log that your browser keeps
+  by itself; both say so. QSOs other stations log meanwhile aren't in it
+  until the server is back. You can't edit a QSO until then either.
 - In a contest, a **dupe** shows a warning under the form. It is a warning:
   you can still store the QSO.
 

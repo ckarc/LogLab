@@ -861,27 +861,34 @@
     const body = { fields };
     const chosen = LabLog.layout().operation;
     if (operation && chosen) body.operation = { id: operation.id, gota: Boolean(chosen.gota) };
+    const Offline = window.LabLogOffline;
     let result;
+    let copied = false; // checked in this browser's copy of the log, with no Engine to ask (Principle V)
     try {
-      result = await LabLog.api("POST", `/overlays/${overlay.id}/check`, body);
-    } catch {
-      return clearNote(); // no Engine, no check: logging still works (Principle V)
+      if (!Offline.out()) result = await LabLog.api("POST", `/overlays/${overlay.id}/check`, body);
+    } catch (e) {
+      if (e.status !== 0) return clearNote();
+    }
+    if (!result) {
+      result = await Offline.check(overlay, operation, fields);
+      copied = true;
     }
     if (ask !== asked) return; // the operator has typed more since
     // Only what needs attention is shown: a dupe, a QSO that won't count, a
     // bad exchange, and which bands and modes a station was already worked on.
     const problems = result.problems.filter((p) => !/is missing\.$/.test(p.message)).map((p) => p.message);
     const call = callText(fields.find((f) => f.name === "CALL").value);
+    const where = copied ? " (From this browser's copy of the log: the Engine can't be reached.)" : "";
     if (result.status === "dupe") {
       const first = result.dupes[0];
       const when = first.qso_start ? ` at ${first.qso_start.slice(11, 16)} UTC` : "";
-      say(`DUPE: ${call} was already worked on ${result.band} ${result.mode_group}${when}, by ${first.operator}. You can still store it.`,
+      say(`DUPE: ${call} was already worked on ${result.band} ${result.mode_group}${when}, by ${first.operator}. You can still store it.${where}`,
         { warn: true, problems });
     } else if (result.status === "not_counted") {
       say(result.message, { warn: true, problems });
     } else if (result.status === "new" && result.worked.length) {
       const before = [...new Set(result.worked.filter((w) => w.band && w.mode_group).map((w) => `${w.band} ${w.mode_group}`))];
-      say(before.length ? `${call} was already worked on ${before.join(", ")}.` : "", { problems });
+      say(before.length ? `${call} was already worked on ${before.join(", ")}.${where}` : "", { problems });
     } else {
       say("", { problems });
     }

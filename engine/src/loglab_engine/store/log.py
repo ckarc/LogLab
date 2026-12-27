@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final, cast
 
@@ -38,6 +38,8 @@ _STATION: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _HEX_PREFIX: Final = re.compile(r"^[0-9a-f-]{8,36}$")
 _MAX_CALLSIGN: Final = 20
 _MAX_NOTE: Final = 1000
+# How far back past ``since`` a copy of the log is given again (LogStore.copy_operation).
+_COPY_OVERLAP: Final = timedelta(minutes=1)
 
 # What the log can be sorted by: a fixed column, or ``field:NAME`` for any ADIF
 # field. Each maps to a constant SQL expression; a field's name is passed as a
@@ -222,6 +224,29 @@ class QsoVersion:
     mode: str | None
     import_id: int | None
     import_file: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class HeldVersion:
+    """One QSO version a client keeps a copy of, named exactly enough to look for it."""
+
+    qso_id: uuid.UUID
+    version: int
+    changed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class LogCopy:
+    """What a client needs to keep its copy of part of the log up to date.
+
+    ``qsos`` pairs each QSO with the order it was entered in. ``count`` is how
+    many QSOs the whole copy should now hold, and ``as_of`` the database's
+    clock when it was read, to ask from next time.
+    """
+
+    as_of: datetime
+    count: int
+    qsos: tuple[tuple[int, QsoVersion], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1072,6 +1097,91 @@ class LogStore:
             (str(operation_id),),
         ).fetchall()
         return tuple(_version(row) for row in rows)
+
+    def copy_operation(self, operation_id: uuid.UUID, since: datetime | None = None) -> LogCopy:
+        """Every current QSO of an operation, or only what changed after ``since``.
+
+        Without ``since``, deleted QSOs are left out. With it, QSOs deleted
+        since are included, so the client can take them out of its copy.
+        A change is dated when its transaction began, so ones dated up to
+        ``_COPY_OVERLAP`` before ``since`` are given again.
+        """
+        where = "btrim(log.field_value(v.fields, 'APP_LOGLAB_OPERATION')) = %(operation)s"
+        return self._copy(
+            f"""
+            WHERE {where}
+              AND CASE WHEN %(since)s::timestamptz IS NULL THEN NOT q.deleted
+                       ELSE c.changed_at >= %(since)s::timestamptz - %(overlap)s::interval END
+            ORDER BY q.entry_seq
+            """,
+            f"""
+            SELECT count(*), transaction_timestamp()
+            FROM log.qso q
+            JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            WHERE NOT q.deleted AND {where}
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {"operation": str(operation_id), "since": since, "overlap": _COPY_OVERLAP},
+        )
+
+    def copy_newest(self, limit: int) -> LogCopy:
+        """The ``limit`` most recently entered current QSOs, whatever they were logged in."""
+        return self._copy(
+            "WHERE NOT q.deleted ORDER BY q.entry_seq DESC LIMIT %(limit)s",
+            """
+            SELECT least(count(*), %(limit)s), transaction_timestamp()
+            FROM log.qso q WHERE NOT q.deleted
+            """,
+            {"limit": max(limit, 0)},
+        )
+
+    def _copy(self, which: str, totals: str, values: dict[str, object]) -> LogCopy:
+        with self._conn.transaction():
+            # One snapshot, so the count is of the same log as the QSOs.
+            self._conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            total = self._conn.execute(totals, values).fetchone()
+            rows = self._conn.execute(
+                f"""
+                SELECT {_VERSION_COLUMNS}, q.entry_seq
+                FROM log.qso q
+                JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+                {_VERSION_JOINS}
+                {which}
+                """,  # noqa: S608 - constant fragments only; values are parameters
+                values,
+            ).fetchall()
+        assert total is not None  # noqa: S101 - an aggregate always gives a row
+        return LogCopy(
+            as_of=total[1],
+            count=int(total[0]),
+            qsos=tuple((int(row[-1]), _version(row[:-1])) for row in rows),
+        )
+
+    def not_held(self, copies: Sequence[HeldVersion]) -> frozenset[uuid.UUID]:
+        """The QSOs among ``copies`` this log does not hold, exactly that version and all.
+
+        A client asks before it lets go of a copy. A version counts as held
+        only when it is here with the same number and the same time of change,
+        current or in the QSO's history; a deleted QSO is still held.
+        """
+        rows = self._conn.execute(
+            """
+            SELECT h.qso_id
+            FROM unnest(%s::uuid[], %s::integer[], %s::timestamptz[])
+                 AS h (qso_id, version, changed_at)
+            WHERE NOT EXISTS (
+                SELECT FROM log.qso_version v
+                JOIN log.changeset c ON c.id = v.changeset_id
+                WHERE v.qso_id = h.qso_id AND v.version = h.version
+                  AND c.changed_at = h.changed_at
+            )
+            """,
+            (
+                [h.qso_id for h in copies],
+                [h.version for h in copies],
+                [h.changed_at for h in copies],
+            ),
+        ).fetchall()
+        return frozenset(row[0] for row in rows)
 
     def operator_qsos(self, operator: str) -> tuple[Worked, ...]:
         """Every current QSO ``operator`` made, oldest first, for their personal stats.

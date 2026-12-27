@@ -140,6 +140,7 @@ from loglab_engine.store import (
     Actor,
     ArchivedError,
     DuplicateImportError,
+    HeldVersion,
     IdentityStore,
     LogStore,
     NotAuthorizedError,
@@ -199,6 +200,8 @@ MAX_VALUE: Final = 64 * 1024
 MAX_NAME: Final = 64
 MAX_NOTE: Final = 1000
 MAX_LIST: Final = 500
+# How many of the latest QSOs a client keeps when logging outside an operation.
+COPY_NEWEST: Final = 100
 MAX_P12_BASE64: Final = 96 * 1024
 # An ADIF file the web client takes in, in base64: about 30 MB of ADIF, or
 # some 100,000 QSOs. Bigger logs go in with ``lablog-log import``.
@@ -1506,6 +1509,48 @@ class QsoOut(BaseModel):
     import_file: str | None
 
 
+class CopiedQsoOut(QsoOut):
+    """A QSO in a client's copy of the log; ``entry`` orders QSOs as they were entered."""
+
+    entry: int
+
+
+class LogCopyOut(BaseModel):
+    """Part of the log for a client to keep, or what changed in it since last time.
+
+    ``count`` is how many QSOs the whole copy holds once these are merged in;
+    ``full`` says ``qsos`` is all of them. Ask next time with
+    ``changed_since=as_of``. ``mark`` is ``LiveOut.log`` as this was read.
+    """
+
+    operation: uuid.UUID | None
+    full: bool
+    as_of: datetime
+    count: int
+    mark: str
+    qsos: list[CopiedQsoOut]
+
+
+class HeldQso(_Strict):
+    """One QSO version in a client's copy of the log."""
+
+    id: Annotated[uuid.UUID, Field(strict=False)]
+    version: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    changed_at: Annotated[AwareDatetime, Field(strict=False)]
+
+
+class HeldQsos(_Strict):
+    """The QSOs a client would like to let go of."""
+
+    held: Annotated[list[HeldQso], Field(min_length=1, max_length=MAX_LIST)]
+
+
+class NotHeldOut(BaseModel):
+    """Which of those the log does not hold, exactly as the client has them."""
+
+    missing: list[uuid.UUID]
+
+
 class QsoWritten(BaseModel):
     """The QSO as it stands after a change, which is now logged (Principle XV)."""
 
@@ -2269,6 +2314,55 @@ def list_qsos(
         sort=query.sort,
     )
     return [_qso_out(v) for v in found]
+
+
+@api.get("/log-copy")
+def get_log_copy(
+    who: Signed,
+    conn: Conn,
+    watch: Watch,
+    operation: uuid.UUID | None = None,
+    changed_since: AwareDatetime | None = None,
+) -> LogCopyOut:
+    """The part of the log a client keeps, to show and check dupes from with no Engine.
+
+    With ``operation``, every QSO in it, by every operator; with
+    ``changed_since`` too, only those changed after it, deleted ones included.
+    With no operation, the latest QSOs in the whole log. The Engine's log
+    stays the authority (Principle II): the copy only stands in for it.
+    """
+    _require(conn, who, Permission.VIEW)
+    mark = watch.mark()  # before the log is read
+    store = LogStore(conn)
+    if operation is None:
+        copy = store.copy_newest(COPY_NEWEST)
+    else:
+        copy = store.copy_operation(operation, changed_since)
+    return LogCopyOut(
+        operation=operation,
+        full=operation is None or changed_since is None,
+        as_of=copy.as_of,
+        count=copy.count,
+        mark=mark,
+        qsos=[
+            CopiedQsoOut(entry=entry, **_qso_out(version).model_dump())
+            for entry, version in copy.qsos
+        ],
+    )
+
+
+@api.post("/log-copy/not-held")
+def list_not_held(body: HeldQsos, who: Signed, conn: Conn) -> NotHeldOut:
+    """Which of a client's copied QSOs this log does not hold. Changes nothing.
+
+    A client lets go of a copied QSO only once this says the database holds
+    that exact version, current or in the QSO's history.
+    """
+    _require(conn, who, Permission.VIEW)
+    missing = LogStore(conn).not_held(
+        [HeldVersion(h.id, h.version, h.changed_at) for h in body.held]
+    )
+    return NotHeldOut(missing=sorted(missing))
 
 
 @api.get("/sections")
@@ -5424,6 +5518,11 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(str(web / "index.html"), media_type="text/html")
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker() -> FileResponse:
+        """The page's service worker, which must come from the top to serve every page."""
+        return FileResponse(str(web / "sw.js"), media_type="text/javascript")
 
     app.mount("/static", StaticFiles(directory=str(web)), name="static")
     return app
