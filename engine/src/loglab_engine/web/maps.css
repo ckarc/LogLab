@@ -73,7 +73,9 @@
   --map-unworked-ink: #4c5a72;
 }
 
-#map-svg { display: block; width: 100%; height: auto; max-height: 75vh; touch-action: manipulation; user-select: none; }
+/* One finger scrolls the page over the whole map; two pinch to zoom it.
+   Zoomed in, one finger moves the map. */
+#map-svg { display: block; width: 100%; height: auto; max-height: 75vh; touch-action: pan-x pan-y; user-select: none; cursor: zoom-in; }
 #map-svg.zoomed { cursor: grab; touch-action: none; }
 #map-svg.zoomed:active { cursor: grabbing; }
 body.solo #map-svg { max-height: calc(100vh - 200px); }
@@ -218,3 +220,7 @@ body.solo #map-svg { max-height: calc(100vh - 200px); }
 .map-legend .chip.field i { background: none; border: 1px solid var(--map-ink); border-radius: 0; }
 .map-legend .chip.hunted i { background: #34d399; }
 .map-legend .chip.activated i { background: #fbbf24; }
+
+/* How to zoom, until the operator has zoomed in. */
+.map-hint { position: absolute; top: 10px; right: 10px; padding: 4px 9px; border-radius: 999px; background: var(--map-pill); color: var(--map-ink); font-size: 11px; font-weight: 600; opacity: 0.85; pointer-events: none; transition: opacity 0.3s; }
+.map-hint.gone { opacity: 0; }
