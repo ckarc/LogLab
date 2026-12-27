@@ -117,6 +117,15 @@ The **New QSO** box is where you type.
    stamped with the moment you store it, in UTC. To log a QSO made earlier,
    type its time, like `1805`; then it stays as typed. **Now** puts it back
    to the clock.
+   **Space** after the call fills in the usual signal reports, 599 on CW,
+   RTTY and PSK and 59 on phone, and moves on: to the first exchange box in
+   a contest, or to RST sent otherwise. In a report box, Space fills it if
+   it's empty and goes to the next box. A report you typed is kept.
+   **No radio connected?** Type the frequency, band or mode in the **Call**
+   box and press Enter, Space or Tab: `14250` or `14.250`, `40m` or just
+   `40`, `CW` or `SSB`. The boxes change, the Call box empties for the next
+   call, and nothing is stored. The frequency stays for the next QSO until you
+   change it or the band. This sets what LabLog logs; it doesn't tune a radio.
 4. Press **Enter** or click **Store QSO**. In a contest, **Tab** out of the
    last exchange box (Section in Field Day and Winter Field Day) stores the
    QSO too. **Shift+Tab** goes back without storing.
@@ -139,6 +148,31 @@ clears for the next one.
   until the server is back. You can't edit a QSO until then either.
 - In a contest, a **dupe** shows a warning under the form. It is a warning:
   you can still store the QSO.
+
+### Fixing your last QSO
+
+You can go back and fix a QSO without leaving the New QSO box or touching the
+mouse.
+
+1. Press **Page Up** or **Ctrl+Q** (or click **◀** in the box's title). Your
+   last QSO opens in the same place, and the box changes colour and says
+   **Editing** with its call, time and how far back it is. In a contest the
+   cursor is in the first exchange box; **Shift+Tab** goes back to the call.
+2. Press it again to go further back, up to 100 QSOs. **Page Down** (or
+   **▶**) comes forward again, and past the newest is New QSO.
+3. Change what's wrong and press **Enter**. The change is saved as a new
+   version, and you're back in New QSO. **Esc** goes back without saving.
+
+- The arrows step through **your own** QSOs, in the operation you're in.
+- A contact you had half typed is still there when you come back, with its
+  serial number.
+- If you've changed something, the arrows wait until you press Enter or Esc.
+- **Firefox on Linux** closes on Ctrl+Q, so use Page Up there. To turn that
+  key off in Firefox, open `about:config`, find
+  `browser.quitShortcut.disabled` and set it to true.
+
+If you close the page with a contact half typed, or a change not saved, your
+browser asks first.
 
 ## Station profile
 

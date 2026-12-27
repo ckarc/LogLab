@@ -93,29 +93,26 @@
     }
   }
 
-  // The drawn boxes' values as ADIF fields, for the QSO (app.js). An
-  // either-kind box goes in the field of the first kind its value fits.
+  // The field an either-kind box's value goes in: that of the first kind it
+  // fits. One that fits none goes in the first, and the Engine says what's wrong.
+  function fieldFor(part, value) {
+    const kind = part.either.find((k) => k.pattern && new RegExp(`^(?:${k.pattern})$`).test(value)) ||
+      part.either.find((k) => k.also?.includes(value));
+    return (kind || part.either[0]).field;
+  }
+
+  // The drawn boxes' values as ADIF fields, for the QSO (app.js).
   function drawnFields() {
     const out = [];
     for (const { input, part } of drawn) {
       if (input.closest("label").hidden) continue;
       const value = input.value.trim().toUpperCase();
       if (!value) continue;
-      let name = input.name;
-      if (part?.either?.length) {
-        const kind = part.either.find((k) => k.pattern && new RegExp(`^(?:${k.pattern})$`).test(value)) ||
-          part.either.find((k) => k.also?.includes(value));
-        if (!kind) {
-          out.push({ name: part.either[0].field, value, type: null }); // the Engine says what's wrong
-          continue;
-        }
-        name = kind.field;
-      }
-      out.push({ name, value, type: null });
+      out.push({ name: part?.either?.length ? fieldFor(part, value) : input.name, value, type: null });
     }
     return out;
   }
-  window.LabLogDrawnBoxes = Object.freeze({ fields: drawnFields });
+  window.LabLogDrawnBoxes = Object.freeze({ fields: drawnFields, fieldFor });
 
   function show() {
     if (!overlay) return;
