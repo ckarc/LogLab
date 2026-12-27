@@ -50,6 +50,12 @@
 <body>
   <header class="bar">
     <span class="brand">LabLog</span>
+    <span id="bar-op" class="bar-op" hidden>
+      <span id="overlay-name" class="overlay-name"></span><span id="op-countdown" class="op-countdown" hidden></span>
+      <button id="op-change" class="link op-change" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="op-picker">Change</button>
+      <button id="op-on-now" class="op-on-now" type="button" hidden></button>
+      <span id="op-picker" class="op-picker" role="menu" aria-label="Log as" hidden></span>
+    </span>
     <span id="who" class="who" hidden></span>
     <button id="agents-waiting" class="agents-waiting" type="button" title="A Station Agent is asking to join; open Station Agents" hidden></button>
     <button id="menu-open" class="link menu-open" type="button" aria-haspopup="dialog" hidden>Menu</button>
@@ -80,7 +86,7 @@
       <p id="elsewhere" class="hint elsewhere" aria-live="polite" hidden></p>
       <div id="workspace" class="workspace">
       <section class="card module" data-module="entry">
-        <h2>New QSO <span class="hint">all times UTC</span> <span id="overlay-name" class="overlay-name" hidden></span> <span id="op-countdown" class="op-countdown" hidden></span> <span id="radio-label" class="radio-label" hidden></span></h2>
+        <h2>New QSO <span class="hint">all times UTC</span> <span id="radio-label" class="radio-label" hidden></span></h2>
         <form id="entry" autocomplete="off">
           <div class="grid">
             <label class="wide">Call <span class="zero-field"><input name="CALL" required maxlength="20" autocapitalize="characters" spellcheck="false"><span class="zero-mirror" aria-hidden="true"></span></span></label>
