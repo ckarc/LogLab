@@ -29,6 +29,7 @@ from datetime import UTC, date, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 from loglab_engine.contests.dupes import classify, park_key
+from loglab_engine.contests.limits import outside as outside_limits
 from loglab_engine.reference import SECTIONS, section_for
 
 if TYPE_CHECKING:
@@ -168,18 +169,22 @@ def _hours(
     return tuple(out)
 
 
-def operation_stats(  # noqa: PLR0912, PLR0915 - one pass over the operation's QSOs
+def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the operation's QSOs
     overlay: Overlay | None,
     qsos: Iterable[Logged],
     *,
     starts_at: datetime | None,
     ends_at: datetime | None,
     now: datetime,
+    bands: tuple[str, ...] | None = None,
+    modes: tuple[str, ...] | None = None,
 ) -> Stats:
     """Work out an operation's stats from its QSOs, oldest first.
 
     With no ``overlay`` (it was removed), bands and modes are taken as logged
-    and nothing is a dupe or scores.
+    and nothing is a dupe or scores. A QSO on a band or mode the operation
+    no longer takes (``bands``, ``modes``: its picks were narrowed after it
+    was logged) is not counted.
     """
     stats = overlay.stats if overlay is not None else None
     points = {str(k): v for k, v in (stats.points or {}).items()} if stats is not None else {}
@@ -217,6 +222,9 @@ def operation_stats(  # noqa: PLR0912, PLR0915 - one pass over the operation's Q
             and (ends_at is None or q.qso_start <= ends_at)
         ):
             outside += 1
+            continue
+        if outside_limits(q.fields, bands, modes, overlay) is not None:
+            not_counted += 1
             continue
         band: str | None
         group: str | None

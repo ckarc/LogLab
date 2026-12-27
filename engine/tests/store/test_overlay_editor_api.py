@@ -18,7 +18,15 @@ from .conftest import ADMIN_SECRET, VISITOR_SECRET, conninfo
 if TYPE_CHECKING:
     from loglab_engine.store import Actor
 
-_ABOUT = ("builtin", "version", "retired", "saved_by", "saved_at")
+_ABOUT = (
+    "builtin",
+    "version",
+    "retired",
+    "saved_by",
+    "saved_at",
+    "offered_bands",
+    "offered_modes",
+)
 
 
 @pytest.fixture

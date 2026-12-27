@@ -199,3 +199,31 @@ def test_the_web_client_offers_the_import(client: TestClient) -> None:
     assert 'id="import-open"' in client.get("/").text
     assert client.get("/static/import.js").status_code == 200
     assert client.get("/static/import.css").status_code == 200
+
+
+def test_into_an_operation_only_its_bands_and_modes_count(
+    client: TestClient, k9ksu: dict[str, str], conn: psycopg.Connection[TupleRow]
+) -> None:
+    """QSOs on a band or mode the operation doesn't take are left out, and counted."""
+    response = client.post(
+        "/api/v1/operations",
+        headers=k9ksu,
+        json={
+            "overlay": "everyday",
+            "name": "Saturday",
+            "station_call": "W0CK",
+            "bands": ["20m"],
+            "modes": ["FT8"],
+        },
+    )
+    assert response.status_code == 201, response.text
+    op = response.json()
+    text = (
+        HEADER
+        + FIRST
+        + _qso("N0CALL", "20270626", "190000", band="40m")
+        + _qso("K1XX", "20270626", "191000", mode="FT4")
+    )
+    out = _send(client, k9ksu, text, operation={"id": op["id"]})
+    assert (out["added"], out["outside_limits"]) == (2, 2)
+    assert {v.record.get("CALL") for v in LogStore(conn).find(limit=10)} == {"W1AW", "K0ABC"}

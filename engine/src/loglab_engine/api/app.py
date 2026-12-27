@@ -57,6 +57,7 @@ from pydantic import (
     Field,
     StringConstraints,
     ValidationError,
+    computed_field,
     field_validator,
     model_validator,
 )
@@ -81,8 +82,10 @@ from loglab_engine.callbook.qrz_logbook import QrzKeyError, QrzLogbookClient, ht
 from loglab_engine.callbook.service import SOURCE as CALLBOOK_SOURCE
 from loglab_engine.contests import EVERYDAY, Earlier, Overlay, Worked, overlays, sent_problems
 from loglab_engine.contests import check as contest_check
+from loglab_engine.contests.limits import band_of, mode_of, offered_bands, offered_modes
+from loglab_engine.contests.limits import outside as outside_limits
 from loglab_engine.contests.overlay import Band, ModeName, StatId
-from loglab_engine.contests.stamp import Station, stamp, stamp_fields
+from loglab_engine.contests.stamp import OPERATION_FIELD, Station, stamp, stamp_fields
 from loglab_engine.contests.stats import Logged, operation_stats
 from loglab_engine.demo import NAME as DEMO_NAME
 from loglab_engine.demo import Demo
@@ -556,6 +559,8 @@ class OperationIn(_Strict):
     starts_at: Annotated[AwareDatetime, Field(strict=False)] | None = None
     ends_at: Annotated[AwareDatetime, Field(strict=False)] | None = None
     practice: bool = False
+    bands: Annotated[list[Band], Field(min_length=1, max_length=40)] | None = None
+    modes: Annotated[list[ModeName], Field(min_length=1, max_length=60)] | None = None
 
     @model_validator(mode="after")
     def _hours(self) -> Self:
@@ -578,8 +583,8 @@ class OperationSummaryOut(BaseModel):
     """What an operation has logged so far.
 
     ``counted`` QSOs fall within its hours on a band and mode its overlay
-    counts; ``outside`` were made outside its hours, ``not_counted`` on a
-    band or mode it leaves out. Dupes are counted as logged.
+    counts and it takes; ``outside`` were made outside its hours,
+    ``not_counted`` on a band or mode it leaves out. Dupes are counted as logged.
     """
 
     operation: uuid.UUID
@@ -871,6 +876,8 @@ class OperationOut(BaseModel):
     created_at: datetime
     changed_at: datetime
     practice: bool
+    bands: list[str] | None = None
+    modes: list[str] | None = None
 
 
 class QsoCreate(_Strict):
@@ -1481,6 +1488,18 @@ class OverlayOut(Overlay):
     saved_by: str | None = None
     saved_at: datetime | None = None
 
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def offered_bands(self) -> list[str]:
+        """The bands an operation under this overlay can be set to take: those its rules count."""
+        return list(offered_bands(self))
+
+    @computed_field  # type: ignore[prop-decorator]
+    @property
+    def offered_modes(self) -> list[str]:
+        """The modes an operation under this overlay can be set to take: those its rules count."""
+        return list(offered_modes(self))
+
 
 class OverlaySave(_Strict):
     """An overlay from the editor, and the version it was opened at (0 when new)."""
@@ -1578,7 +1597,8 @@ class AdifImportOut(BaseModel):
 
     Every record is counted once: ``added``, ``already_logged``,
     ``already_deleted``, ``repeated`` (the same contact earlier in the same
-    file), ``outside_hours`` or ``no_time``. ``already_imported`` names the
+    file), ``outside_hours``, ``outside_limits`` (on a band or mode the
+    operation does not take) or ``no_time``. ``already_imported`` names the
     earlier import when this exact file was taken in before, and then
     nothing is added.
     """
@@ -1591,6 +1611,7 @@ class AdifImportOut(BaseModel):
     already_deleted: int
     repeated: int
     outside_hours: int
+    outside_limits: int = 0
     no_time: int
     already_imported: int | None
     warnings: list[str]
@@ -2135,6 +2156,8 @@ def _operation_out(conn: Conn, op: Operation) -> OperationOut:
         created_at=op.created_at,
         changed_at=op.changed_at,
         practice=op.practice,
+        bands=None if op.bands is None else list(op.bands),
+        modes=None if op.modes is None else list(op.modes),
     )
 
 
@@ -2174,6 +2197,27 @@ def _station(
     call = op.gota_call if ref.gota and op.gota_call else op.station_call
     station = Station(station_call=call, operator=who.operator, sent=op.sent, operation=str(op.id))
     return found, station, op
+
+
+def _off_limits(op: Operation, found: Overlay, fields: Mapping[str, str]) -> str | None:
+    """Why a QSO with ``fields`` is not on ``op``'s bands and modes, or ``None`` if it is."""
+    why = outside_limits(fields, op.bands, op.modes, found)
+    if why is None:
+        return None
+    call = fields.get("CALL", "").strip().upper() or "a QSO"
+    return f"{op.name} doesn't take the QSO with {call}: {why}"
+
+
+def _fields_of(record: Record) -> dict[str, str]:
+    """A record's fields by name, the first of each name winning."""
+    return {f.name.upper(): f.value for f in reversed(record.fields)}
+
+
+def _require_limits(op: Operation, found: Overlay, record: Record) -> None:
+    """Refuse a QSO in ``op`` that is not on its bands and modes."""
+    why = _off_limits(op, found, _fields_of(record))
+    if why is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, why)
 
 
 def _outside(op: Operation, made: datetime) -> str:
@@ -2216,6 +2260,8 @@ def _setup(conn: Conn, body: OperationIn) -> OperationSetup:
             "the GOTA call must differ from the station call (ARRL Field Day Rule 4.1.1.1)",
         )
     sent = {k: v.strip().upper() for k, v in body.sent.items()}
+    bands = _picked("band", body.bands, offered_bands(found), found.name, str.lower)
+    modes = _picked("mode", body.modes, offered_modes(found), found.name, str.upper)
     return OperationSetup(
         overlay=found.id,
         name=body.name,
@@ -2226,7 +2272,30 @@ def _setup(conn: Conn, body: OperationIn) -> OperationSetup:
         starts_at=body.starts_at,
         ends_at=body.ends_at,
         practice=body.practice,
+        bands=bands,
+        modes=modes,
     )
+
+
+def _picked(
+    kind: str,
+    picked: list[str] | None,
+    offered: tuple[str, ...],
+    overlay_name: str,
+    case: Callable[[str], str],
+) -> tuple[str, ...] | None:
+    """The bands or modes an operation takes, in the order offered, refusing any not offered."""
+    if picked is None:
+        return None
+    chosen = {case(p.strip()) for p in picked}
+    refused = sorted(chosen - set(offered))
+    if refused:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT,
+            f"{overlay_name} does not take the {kind}{'s' if len(refused) > 1 else ''}"
+            f" {', '.join(refused)}",
+        )
+    return tuple(o for o in offered if o in chosen)
 
 
 def _may_set_up(conn: Conn, who: Actor, body: OperationIn) -> None:
@@ -2278,6 +2347,9 @@ def summarize_operation(operation_id: uuid.UUID, who: Signed, conn: Conn) -> Ope
         if v.qso_start is not None and not op.open_at(v.qso_start):
             outside += 1
             continue
+        if found is not None and _off_limits(op, found, fields) is not None:
+            not_counted += 1
+            continue
         band, group = (v.band or "").lower() or None, None
         if found is not None and found.bands is not None and found.modes is not None:
             band = found.bands.key(v.band, fields.get("PROP_MODE"))
@@ -2320,7 +2392,13 @@ def operation_stats_out(operation_id: uuid.UUID, who: Signed, conn: Conn) -> Ope
         for v in LogStore(conn).operation_qsos(op.id)
     ]
     stats = operation_stats(
-        found, logged, starts_at=op.starts_at, ends_at=op.ends_at, now=datetime.now(UTC)
+        found,
+        logged,
+        starts_at=op.starts_at,
+        ends_at=op.ends_at,
+        now=datetime.now(UTC),
+        bands=op.bands,
+        modes=op.modes,
     )
     return OperationStatsOut(
         operation=op.id,
@@ -3183,7 +3261,8 @@ def agent_log_qso(
     ref = _chosen_operation(conn, who)
     if ref is not None:
         made = _made({f.name.upper(): f.value for f in reversed(record.fields)})
-        found, station_fields, _ = _station(conn, who, ref, made)
+        found, station_fields, op = _station(conn, who, ref, made)
+        _require_limits(op, found, record)
         record = stamp(record, found, station_fields)
     store = LogStore(conn)
     match = store.already_logged([record])[0]
@@ -3644,6 +3723,10 @@ def check_qso(overlay_id: str, body: ContestCheckIn, who: Signed, conn: Conn) ->
         status_ = "not_counted"
         outside = _outside(op, made)
         message = f"{outside[:1].upper()}{outside[1:]}."
+    elif op is not None and status_ != "incomplete":
+        off = _off_limits(op, found, fields)
+        if off is not None:
+            status_, message = "not_counted", f"{off}."
     return ContestCheckOut(
         overlay=found.id,
         status=status_,
@@ -3688,7 +3771,8 @@ def create_qso(
     record = _record(body.fields)
     if body.operation is not None:
         made = _made({f.name.upper(): f.value for f in reversed(record.fields)})
-        found, station, _ = _station(conn, who, body.operation, made)
+        found, station, op = _station(conn, who, body.operation, made)
+        _require_limits(op, found, record)
         record = stamp(record, found, station)
     if body.id is None:
         version, created = store.create_qso(record, actor=who, note=body.note), True
@@ -3727,6 +3811,8 @@ def _in_operation(
             out.no_time += 1
         elif not op.open_at(made):
             out.outside_hours += 1
+        elif _off_limits(op, found, _fields_of(record)) is not None:
+            out.outside_limits += 1
         else:
             kept.append(stamp(record, found, station))
     return kept
@@ -3795,6 +3881,7 @@ def import_adif(
         already_deleted=0,
         repeated=0,
         outside_hours=0,
+        outside_limits=0,
         no_time=0,
         already_imported=None,
         warnings=warnings,
@@ -3830,17 +3917,47 @@ def import_adif(
 
 @api.put("/qsos/{qso_id}")
 def edit_qso(qso_id: uuid.UUID, body: QsoEdit, who: Signed, conn: Conn, sync: Sync) -> QsoWritten:
-    """Replace a QSO's fields as a new version; refused if it changed since ``base_version``."""
+    """Replace a QSO's fields as a new version; refused if it changed since ``base_version``.
+
+    A QSO in an operation can't be moved onto a band or mode the operation
+    does not take. One already on such a band or mode, logged before the
+    operation's bands and modes were narrowed, can still be edited otherwise.
+    """
     _require(conn, who, Permission.LOG)
+    record = _record(body.fields)
+    _edit_within_limits(conn, qso_id, record)
     version = LogStore(conn).edit_qso(
         qso_id,
-        _record(body.fields),
+        record,
         actor=who,
         base_version=body.base_version,
         note=body.note,
     )
     sync.wake()
     return _written(version)
+
+
+def _edit_within_limits(conn: Conn, qso_id: uuid.UUID, record: Record) -> None:
+    """Refuse an edit that moves a QSO onto a band or mode its operation does not take."""
+    fields = _fields_of(record)
+    named = fields.get(OPERATION_FIELD, "").strip().lower()
+    try:
+        op = OperationStore(conn).get(uuid.UUID(named)) if named else None
+    except (ValueError, OperationNotFoundError):
+        return  # no such operation: the log's own checks answer for it
+    found = None if op is None else _find(conn, op.overlay, include_retired=True)
+    if op is None or found is None:
+        return
+    why = _off_limits(op, found, fields)
+    if why is None:
+        return
+    before = _fields_of(LogStore(conn).current(qso_id).record)
+    stayed = before.get(OPERATION_FIELD, "").strip().lower() == named and (
+        band_of(before),
+        mode_of(before),
+    ) == (band_of(fields), mode_of(fields))
+    if not stayed:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, why)
 
 
 @api.post("/qsos/{qso_id}/delete")

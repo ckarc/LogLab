@@ -89,6 +89,8 @@
       }
     }
     LabLog.setDefaultLayout(overlay.layout ? arrangement(overlay) : null);
+    // New QSO offers only the bands and modes the operation takes.
+    LabLog.entryChoices(operation?.bands || null, operation?.modes || null);
     // The page shows the map this overlay calls for (app.js, map.js).
     document.dispatchEvent(new CustomEvent("loglab:overlay-shown", { detail: { overlay } }));
     showLoggingAs();
@@ -330,7 +332,13 @@
   function describe(op) {
     const sent = Object.values(op.sent).join(" ");
     return `${op.overlay_name}: QSOs are made as ${op.station_call}${op.gota_call ? ` (GOTA ${op.gota_call})` : ""}` +
-      `${sent ? `, sending ${sent}` : ""}, with you noted as the operator on each one.${hours(op) ? ` ${hours(op)}` : ""}`;
+      `${sent ? `, sending ${sent}` : ""}, with you noted as the operator on each one.${hours(op) ? ` ${hours(op)}` : ""}${limits(op)}`;
+  }
+
+  // The bands and modes it takes, as a sentence; a long list is cut short.
+  function limits(op) {
+    const list = (names) => (names.length > 12 ? `${names.slice(0, 12).join(", ")} and ${names.length - 12} more` : names.join(", "));
+    return `${op.bands ? ` Bands: ${list(op.bands)}.` : ""}${op.modes ? ` Modes: ${list(op.modes)}.` : ""}`;
   }
 
   // An operation's hours, in UTC, as a sentence.
@@ -433,6 +441,7 @@
     }
     startDay = setup.starts_day.value;
     renderSent(op ? op.sent : {});
+    renderLimits(op);
     dialog.showModal();
   }
 
@@ -478,6 +487,79 @@
     }
   }
 
+  // The bands and modes the operation takes. Only those the overlay's rules
+  // count are offered (Winter Field Day offers no 60, 30, 17 or 12 m and no
+  // WSJT modes). A contest starts with the usual ones ticked, and the rest
+  // under "More"; everyday logging starts with all of them, which takes any.
+  // Untick what the club won't use. The Engine refuses a QSO in the operation
+  // on any other band or mode.
+  function renderLimits(op) {
+    const chosen = byId(overlays, setup.overlay.value);
+    const box = $("#op-limits");
+    box.replaceChildren();
+    if (!chosen) return;
+    box.append(
+      limitPicker("bands", "Bands it takes", chosen.offered_bands, LabLog.usualBands, op ? op.bands : (chosen.bands ? LabLog.usualBands : null)),
+      limitPicker("modes", "Modes it takes", chosen.offered_modes, LabLog.usualModes, op ? op.modes : (chosen.modes ? LabLog.usualModes : null)),
+    );
+  }
+
+  function limitPicker(kind, title, offered, usual, picked) {
+    const set = document.createElement("fieldset");
+    set.className = "op-limit";
+    set.dataset.kind = kind;
+    const legend = document.createElement("legend");
+    legend.textContent = title;
+    set.append(legend);
+    const tick = (name) => {
+      const label = document.createElement("label");
+      label.className = "inline";
+      const input = Object.assign(document.createElement("input"), { type: "checkbox", value: name });
+      input.checked = !picked || picked.includes(name);
+      label.append(input, ` ${name}`);
+      return label;
+    };
+    const common = offered.filter((name) => usual.includes(name));
+    const others = offered.filter((name) => !usual.includes(name));
+    const grid = document.createElement("div");
+    grid.className = "op-limit-grid";
+    grid.append(...common.map(tick));
+    set.append(grid);
+    if (others.length) {
+      const more = document.createElement("details");
+      // Open when an unusual one is ticked, so it can be seen.
+      more.open = Boolean(picked) && others.some((name) => picked.includes(name));
+      const summary = document.createElement("summary");
+      summary.textContent = `More ${kind} (${others.length})`;
+      const rest = document.createElement("div");
+      rest.className = "op-limit-grid";
+      rest.append(...others.map(tick));
+      more.append(summary, rest);
+      set.append(more);
+    }
+    const buttons = document.createElement("div");
+    buttons.className = "op-limit-buttons";
+    for (const [text, on] of [["All", true], ["None", false]]) {
+      const button = Object.assign(document.createElement("button"), { type: "button", className: "secondary", textContent: text });
+      button.addEventListener("click", () => { for (const input of set.querySelectorAll("input")) input.checked = on; });
+      buttons.append(button);
+    }
+    set.append(buttons);
+    return set;
+  }
+
+  // The ticked bands or modes. Everyday logging with every one ticked takes
+  // any (null), like an operation set up before these could be picked.
+  function pickedLimits(kind, chosen) {
+    const set = $(`#op-limits [data-kind=${kind}]`);
+    if (!set) return null;
+    const boxes = [...set.querySelectorAll("input")];
+    const ticked = boxes.filter((input) => input.checked).map((input) => input.value);
+    if (!ticked.length) throw new Error(`Tick at least one of the ${kind} the operation takes.`);
+    const rules = kind === "bands" ? chosen?.bands : chosen?.modes;
+    return ticked.length === boxes.length && !rules ? null : ticked;
+  }
+
   // A part with a fixed set of values (sections, or the overlay's own
   // choices) is a pick list that offers only those values.
   let sectionList = null;
@@ -502,10 +584,12 @@
     const chosen = byId(overlays, setup.overlay.value);
     const sent = {};
     for (const part of chosen?.exchange?.sent || []) sent[part.key] = setup[`sent.${part.key}`].value.trim().toUpperCase();
-    let starts_at, ends_at;
+    let starts_at, ends_at, bands, modes;
     try {
       starts_at = moment("starts", "start");
       ends_at = moment("ends", "end");
+      bands = pickedLimits("bands", chosen);
+      modes = pickedLimits("modes", chosen);
     } catch (e) {
       error.textContent = e.message;
       return;
@@ -520,6 +604,8 @@
       starts_at,
       ends_at,
       practice: editing ? Boolean(editing.practice) : setup.practice.checked,
+      bands,
+      modes,
     };
     try {
       const saved = editing ? await LabLog.api("PUT", `/operations/${editing.id}`, body) : await LabLog.api("POST", "/operations", body);
@@ -733,7 +819,7 @@
   });
   $("#op-new").addEventListener("click", () => openSetup(null));
   $("#op-edit").addEventListener("click", () => openSetup(operation));
-  setup.overlay.addEventListener("change", () => renderSent({}));
+  setup.overlay.addEventListener("change", () => { renderSent({}); renderLimits(null); });
   setup.starts_day.addEventListener("input", followStart);
   for (const name of ["starts_time", "ends_day", "ends_time"]) setup[name].addEventListener("input", showWhen);
   setup.addEventListener("submit", (event) => saveSetup(event));
