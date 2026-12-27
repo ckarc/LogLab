@@ -1151,6 +1151,26 @@
       scaleReset.setAttribute("aria-label", `${title} contents back to 100%`);
       scaleReset.addEventListener("click", () => setScale(id, 100));
       scale.append(scaleName, slider);
+      // With the pointer over the word "Size" or its slider, the mouse
+      // wheel makes the box's contents larger (wheel up) or smaller (wheel
+      // down), one 5% step per notch, and the page does not scroll.
+      // Trackpads send many small movements, so they are added up until
+      // they come to one notch.
+      let wheelPixels = 0;
+      scale.addEventListener("wheel", (event) => {
+        if (event.deltaY === 0) return;
+        event.preventDefault();
+        const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 40
+          : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * 100 : event.deltaY;
+        if (Math.sign(pixels) !== Math.sign(wheelPixels)) wheelPixels = 0;
+        wheelPixels += pixels;
+        const notches = Math.trunc(wheelPixels / 100);
+        if (notches === 0) return;
+        wheelPixels -= notches * 100;
+        const m = layout.modules.find((x) => x.id === id);
+        setScale(id, m.scale - notches * SCALE_STEP);
+        slider.value = String(layout.modules.find((x) => x.id === id).scale);
+      }, { passive: false });
       head.append(scale, scaleReset);
       // A box that grows may open by itself when the pointer rests in it,
       // or only from its bar.
