@@ -27,41 +27,28 @@
 
   const MODULES = {
     entry: "New QSO", profile: "Station profile", log: "Log",
-    map: "Section map", world: "World map", cqzones: "CQ zone map", ituzones: "ITU zone map", stats: "Operation stats", onair: "On air",
+    map: "Map", stats: "Operation stats", onair: "On air",
   };
   // Neither the journal nor a QSO's detail is a box. The journal pops up over
   // the corner of the page whenever a QSO is not logged yet, and stays until
   // it is (Principle XV); a QSO's detail opens over the page from the pencil
   // at the end of its Log row.
-  const HIDEABLE = new Set(["entry", "profile", "log", "map", "world", "cqzones", "ituzones", "stats", "onair"]);
+  const HIDEABLE = new Set(["entry", "profile", "log", "map", "stats", "onair"]);
   // Boxes each operator turns on for themselves, from the "Show" buttons:
   // they start out hidden unless an overlay's layout shows them.
   const START_HIDDEN = new Set(["stats", "onair"]);
   // Where a box added since the operator saved their layout first appears:
-  // the station profile goes beside New QSO, the box it follows; the world
-  // map and the zone maps take the section map's place, since an overlay
-  // offers only the maps its rules count.
+  // the station profile goes beside New QSO, the box it follows.
   const JOINS = {
     profile: { after: "entry", width: "full", side: "left" },
-    world: { after: "map", like: "map", width: "full", side: "left" },
-    cqzones: { after: "world", like: "map", width: "full", side: "left" },
-    ituzones: { after: "cqzones", like: "map", width: "full", side: "left" },
   };
-  // Which maps an overlay calls for, from what its exchange asks for: a
-  // section (Field Day, Winter Field Day) brings the section map, a CQ zone
-  // (CQ WW) the CQ zone map, an ITU zone (IARU HF) the ITU zone map. An
-  // overlay that asks for none of them, and everyday logging, gets the world
-  // map. Until overlay.js says, it is everyday.
-  const MAPS = ["map", "world", "cqzones", "ituzones"];
-  const MAPS_FOR = (overlay) => {
-    const received = overlay?.exchange?.received || [];
-    const maps = [];
-    if (received.some((p) => p.sections)) maps.push("map");
-    if (received.some((p) => p.field === "CQZ")) maps.push("cqzones");
-    if (received.some((p) => p.field === "ITUZ")) maps.push("ituzones");
-    return maps.length ? maps : ["world"];
-  };
-  const unoffered = new Set(["map", "cqzones", "ituzones"]);
+  // The world, section and zone maps were once boxes of their own; they are
+  // tabs of the one Map box now (maps.js). A layout saved before, or an
+  // overlay's, that names one of them puts the Map box where the first of
+  // them was.
+  const MAP_BOXES = new Set(["world", "cqzones", "ituzones"]);
+  const MAP_TABS = ["world", "beam", "sections", "cq", "itu"];
+  const MAP_LOOKS = ["dark", "light"];
   const WORLD_QSOS = 50; // how many of the latest QSOs the world map draws, until the operator chooses
   const MAX_WORLD_QSOS = 500;
   const DEFAULT_LAYOUT = Object.freeze({
@@ -74,6 +61,8 @@
     operation: null,
     by_overlay: {},
     world_qsos: WORLD_QSOS,
+    map_tabs: {},
+    map_look: "dark",
     bio_open: false,
     stats_open: false,
     expanded: [],
@@ -85,9 +74,7 @@
   // the module's main content, the way boxes are placed on the page. Each
   // sits in a `.panels` block next to its `.panel-main`.
   const PANELS = {
-    "map.to-work": { title: "Sections to work", of: "the map", place: "bottom" },
-    "cqzones.to-work": { title: "Zones to work", of: "the map", place: "bottom" },
-    "ituzones.to-work": { title: "Zones to work", of: "the map", place: "bottom" },
+    "map.to-work": { title: "Still to work", of: "the map", place: "bottom" },
   };
   const PLACES = ["top", "bottom", "left", "right"];
   // Auto follows the computer's light or dark setting. The choice is saved
@@ -96,13 +83,14 @@
   const THEMES = { auto: "Auto", light: "Light", dark: "Dark" };
   const THEME_KEY = "loglab.theme";
   const SAVE_AFTER_MS = 400;
-  // One box on a page of its own: /?module=map shows only the section map,
+  // One box on a page of its own: /?module=map shows only the Map box,
   // full width, for a second screen or a bookmark. The journal still shows
   // when a QSO is waiting (Principle XV), and a QSO opened from the log
   // still opens its detail. The operator's saved layout is left alone.
-  const POPPABLE = ["entry", "profile", "log", "map", "world", "cqzones", "ituzones", "stats", "onair"];
+  const POPPABLE = ["entry", "profile", "log", "map", "stats", "onair"];
   const SOLO = (() => {
     const id = new URLSearchParams(location.search).get("module");
+    if (MAP_BOXES.has(id)) return "map"; // a bookmark of an old map box (maps.js opens its tab)
     return POPPABLE.includes(id) ? id : null;
   })();
   const ALONE_WITH = new Set([SOLO]);
@@ -366,10 +354,11 @@
     const seen = new Set();
     const modules = [];
     for (const m of (saved && saved.modules) || []) {
-      if (!(m.id in MODULES) || seen.has(m.id)) continue;
-      seen.add(m.id);
+      const id = MAP_BOXES.has(m.id) ? "map" : m.id;
+      if (!(id in MODULES) || seen.has(id)) continue;
+      seen.add(id);
       modules.push({
-        id: m.id,
+        id,
         width: WIDTHS.includes(m.width) ? m.width : "full",
         side: sideFor(m.width, SIDES.includes(m.side) ? m.side : "left"),
         scale: scaleOf(m.scale),
@@ -433,6 +422,12 @@
     }
     const count = saved && Number(saved.world_qsos);
     const world_qsos = Number.isInteger(count) && count >= 1 && count <= MAX_WORLD_QSOS ? count : WORLD_QSOS;
+    // The map tab the operator picked, one per kind of operation (maps.js).
+    const map_tabs = {};
+    for (const [id, tab] of Object.entries((saved && saved.map_tabs) || {})) {
+      if (/^[a-z][a-z0-9-]{0,31}$/.test(id) && MAP_TABS.includes(tab) && Object.keys(map_tabs).length < 16) map_tabs[id] = tab;
+    }
+    const map_look = saved && MAP_LOOKS.includes(saved.map_look) ? saved.map_look : "dark";
     const bio_open = Boolean(saved && saved.bio_open === true);
     // Boxes locked open; the stats box's lock was once a field of its own.
     const expanded = [...new Set([
@@ -447,7 +442,7 @@
       : ["stats", "profile", "onair"];
     const distance_unit = saved && saved.distance_unit === "km" ? "km" : "mi";
     const log_mine = !(saved && saved.log_mine === false);
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine };
+    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine };
   }
 
   function applyTheme(theme) {
@@ -534,18 +529,8 @@
   // logged yet, QSO detail) take their place while the page is unlocked.
   function shown(m) {
     if (SOLO) return ALONE_WITH.has(m.id) && !moduleEl(m.id).hidden;
-    return !m.hidden && !unoffered.has(m.id) && !elsewhere.has(m.id) && (arranging() || !moduleEl(m.id).hidden);
+    return !m.hidden && !elsewhere.has(m.id) && (arranging() || !moduleEl(m.id).hidden);
   }
-
-  // The operator's overlay chooses its map (overlay.js says which overlay is in use).
-  document.addEventListener("loglab:overlay-shown", (event) => {
-    const maps = MAPS_FOR(event.detail.overlay);
-    for (const id of MAPS) {
-      if (maps.includes(id)) unoffered.delete(id);
-      else unoffered.add(id);
-    }
-    if (layout) applyLayout();
-  });
 
   // The page is twelve narrow tracks wide: a quarter takes three, a third
   // four, a half six, two thirds eight, a full-width box all twelve. Boxes are placed in the
@@ -635,7 +620,7 @@
     layout.modules.forEach((m, index) => {
       const el = moduleEl(m.id);
       el.style.order = String(index);
-      el.classList.toggle("off", SOLO ? !ALONE_WITH.has(m.id) : m.hidden || unoffered.has(m.id) || elsewhere.has(m.id));
+      el.classList.toggle("off", SOLO ? !ALONE_WITH.has(m.id) : m.hidden || elsewhere.has(m.id));
       el.dataset.width = m.width;
       el.dataset.place = m.width === "full" ? "full" : m.side;
       const widthList = el.querySelector(".module-head select.widths");
@@ -657,7 +642,7 @@
     const title = document.createElement("span");
     title.className = "tray-title";
     title.textContent = "Boxes shown:";
-    tray.replaceChildren(title, ...boxChoices({ offeredOnly: true }));
+    tray.replaceChildren(title, ...boxChoices());
     showBoxPicker();
   }
 
@@ -1235,18 +1220,18 @@
     list.replaceChildren(...boxChoices());
   }
 
-  // The bar leaves out maps the overlay does not use; the Menu lists them, saying so.
-  function boxChoices({ offeredOnly = false } = {}) {
+  // Every box the operator may hide or show, for the bar and the Menu.
+  function boxChoices() {
     const rows = [];
     for (const m of layout.modules) {
-      if (!HIDEABLE.has(m.id) || (offeredOnly && unoffered.has(m.id))) continue;
+      if (!HIDEABLE.has(m.id)) continue;
       const row = document.createElement("label");
       row.className = "inline";
       const tick = document.createElement("input");
       tick.type = "checkbox";
       tick.checked = !m.hidden;
       tick.addEventListener("change", () => changeLayout(m.id, { hidden: !tick.checked }));
-      const why = unoffered.has(m.id) ? "not used for this kind of logging" : elsewhere.has(m.id) ? "open in its own window" : "";
+      const why = elsewhere.has(m.id) ? "open in its own window" : "";
       row.append(tick, ` ${MODULES[m.id]}`);
       if (why) {
         const note = document.createElement("span");

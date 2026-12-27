@@ -106,13 +106,13 @@ def test_distance() -> None:
     assert distance_km(Place(0, 0), Place(0, 180)) == pytest.approx(20015, abs=1)
 
 
-def test_the_world_map_has_every_continent_but_antarctica() -> None:
-    """One shape per country, drawn in degrees, with no Antarctica."""
+def test_the_world_map_has_every_continent() -> None:
+    """One shape per country, drawn in degrees, Antarctica too."""
     world = json.loads(MAP.read_text(encoding="utf-8"))
     ids = [s["id"] for s in world["shapes"]]
     assert len(ids) == len(set(ids)) > 150
     assert {"USA", "CAN", "GBR", "JPN", "AUS", "BRA", "ZAF"} <= set(ids)
-    assert "ATA" not in ids
+    assert "ATA" in ids  # the ITU zones reach Antarctica
     for shape in world["shapes"]:
         assert shape["d"].startswith("M")
         numbers = [
@@ -123,4 +123,4 @@ def test_the_world_map_has_every_continent_but_antarctica() -> None:
         assert min(xs) >= -180
         assert max(xs) <= 180
         assert min(ys) >= -90
-        assert max(ys) <= -world["south"]
+        assert max(ys) <= 90

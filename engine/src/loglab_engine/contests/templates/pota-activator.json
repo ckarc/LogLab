@@ -84,7 +84,7 @@
     "modules": [
       {"id": "entry", "width": "half", "side": "left"},
       {"id": "stats", "width": "half", "side": "right"},
-      {"id": "world"},
+      {"id": "map"},
       {"id": "journal"},
       {"id": "log"},
       {"id": "detail"}
