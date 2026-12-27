@@ -121,7 +121,8 @@ The QSO is in the log the moment the server saves it. There is no
 "saved!" message; it simply appears at the top of the Log and the form
 clears for the next one.
 
-- **Esc** throws away a half-typed QSO and starts over.
+- **Clear**, or **Esc**, throws away a half-typed QSO and starts over.
+  Nothing is logged.
 - If the server can't be reached, a **Not logged yet** panel appears in the
   corner. Your browser keeps those QSOs and sends them by itself when it
   can; **Send now** tries straight away. Nothing is lost and nothing is
