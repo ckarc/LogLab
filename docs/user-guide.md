@@ -258,8 +258,9 @@ changes it or ends it.
 In an operation, **Operation stats** shows tiles for total QSOs, the last
 hour, the current rate, the score, dupes and sections worked. Open its bar for
 an hourly chart, bands and modes, and each operator's totals. Every
-workstation sees the same numbers. The score is QSO points only; power
-multipliers and bonuses aren't counted yet.
+workstation sees the same numbers. The score tile is QSO points; for a
+contest scored by objectives, like Winter Field Day, the **Objectives** box
+shows the whole score.
 
 With no operation picked (everyday logging), it shows your own stats instead:
 your QSOs today, this week and this year (UTC; weeks start Monday), all
@@ -268,6 +269,30 @@ and modes, the states (and, near the end, the ones you still need) and the
 countries. States and countries come from each QSO's State, DXCC and Country
 as logged; a QSO that names no country isn't counted, since LabLog doesn't
 guess a country from the call.
+
+If you don't see it, turn it on under **Menu > Appearance and layout >
+Choose which boxes show**.
+
+## Objectives
+
+For a contest scored by objectives, like Winter Field Day, the **Objectives**
+box shows the whole score: QSO points × (objective multipliers + 1). Each
+objective shows its multiplier (OM) and its rule.
+
+- **From the log:** three contacts on each of six bands, on each of twelve
+  bands, and using more than one of Phone, CW and Digital. Nobody ticks these;
+  the box shows how far along they are, like "5 of 6 bands with 3 QSOs, short:
+  10m (2)". Dupes and satellite QSOs don't count toward a band.
+- **Claimed:** everything else, like operating away from home. A claim belongs
+  to the operation, so the whole team sees the same ticks. 100% alternative
+  power also earns the station equipment objective.
+- **Locked:** the claims start locked. An administrator, or the operator whose
+  own call the operation is under, presses **Unlock to change**; it opens on
+  that screen only and locks again after two minutes. The Engine refuses
+  anyone else's change.
+- **Changes:** every change is kept with who made it and when. Open
+  **Changes** to see them; while unlocked, **Undo** puts the latest change of
+  an objective back.
 
 If you don't see it, turn it on under **Menu > Appearance and layout >
 Choose which boxes show**.
@@ -382,7 +407,8 @@ your way.
 - **Other workstations' QSOs don't appear by themselves** in your Log or
   maps. Reload the page to see them. (Operation stats and On air do update on
   their own.)
-- **Scores** are QSO points only: no power multiplier and no bonus points.
+- **Scores**: Winter Field Day's objectives are counted (Objectives box).
+  ARRL Field Day's power multiplier and bonus points are not.
 - **Radios**: the Station Agent only reads radios; it never tunes or
   transmits. It has been tried with Hamlib radios; a real FlexRadio has not
   been tested yet. It's not part of this beta round.

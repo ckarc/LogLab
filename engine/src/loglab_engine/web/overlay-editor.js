@@ -18,7 +18,7 @@
     "6m", "5m", "4m", "2m", "1.25m", "70cm", "33cm", "23cm", "13cm", "9cm", "6cm", "3cm", "1.25cm",
     "6mm", "4mm", "2.5mm", "2mm", "1mm", "submm",
   ];
-  const MODULE_NAMES = { entry: "New QSO", profile: "Station profile", log: "Log", map: "Field Day sections", stats: "Operation stats", onair: "On air" };
+  const MODULE_NAMES = { entry: "New QSO", profile: "Station profile", log: "Log", map: "Field Day sections", stats: "Operation stats", objectives: "Objectives", onair: "On air" };
   const WIDTH_NAMES = { quarter: "¼", third: "⅓", half: "½", "two-thirds": "⅔", full: "full" };
   const ABOUT = ["builtin", "version", "retired", "saved_by", "saved_at", "offered_bands", "offered_modes"];
   const ID = /^[a-z][a-z0-9-]{0,31}$/;
@@ -644,6 +644,7 @@
             .filter(([name]) => name)),
         },
       });
+      if (draft.objectives?.length) definition.objectives = draft.objectives; // kept as they are: the editor doesn't change them
       if (draft.program) {
         definition.program = draft.program; // kept as it is: the editor doesn't change it
         delete definition.contest_id;
