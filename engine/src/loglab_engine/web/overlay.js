@@ -23,7 +23,7 @@
 
   let overlays = []; // every overlay, Everyday first
   let operations = []; // the operations open to log in
-  let everyOperation = []; // ended ones too, for the Log's choice of QSOs
+  let everyOperation = []; // ended ones too, for the Menu's list of them
   let overlay = null; // the overlay in use
   let operation = null; // the operation in use, or null for everyday logging
   let timeTyped = false;
@@ -152,7 +152,6 @@
     document.dispatchEvent(new CustomEvent("loglab:overlay-shown", { detail: { overlay, operation } }));
     showLoggingAs();
     renderMenu();
-    renderLogChoice();
     clearNote();
     check();
   }
@@ -431,6 +430,7 @@
     $("#op-gota-call").textContent = operation?.gota_call ? `(logs as ${operation.gota_call})` : "";
     $("#op-current").textContent = operation ? describe(operation) : "Everyday logging: QSOs are made as your own call, with no dupe check.";
     $("#op-edit").hidden = !operation || !mayChange(operation);
+    renderEnded();
   }
 
   function describe(op) {
@@ -454,62 +454,50 @@
     return "";
   }
 
-  // -- The Log: one operation's QSOs, and its tally --------------------------
-
-  const logChoice = $("#log-operation");
-  let followed; // the operation the Log last switched to by itself
-
-  // In an operation the Log shows only its QSOs, like the map; logging under
-  // your own call, the whole log. Another operation, or all QSOs, can still
-  // be picked by hand until the operator switches again.
-  function renderLogChoice() {
-    const before = logChoice.value;
-    const active = operation ? operation.id : "";
-    const wanted = active !== followed ? active : before;
-    followed = active;
-    logChoice.replaceChildren(new Option("All QSOs", ""));
-    for (const op of everyOperation) logChoice.append(new Option(`${op.name} only`, op.id));
-    logChoice.value = everyOperation.some((op) => op.id === wanted) ? wanted : "";
-    logChoice.hidden = everyOperation.length === 0;
-    if (logChoice.value !== before) document.dispatchEvent(new CustomEvent("loglab:log-changed"));
+  // Ended operations, to change or archive one. The Log follows the operation
+  // logged in, so they are reached from here.
+  function renderEnded() {
+    const ended = everyOperation.filter((op) => op.ended && (op.archived_at || mayChange(op)));
+    $("#op-ended").hidden = ended.length === 0;
+    $("#op-ended-list").replaceChildren(...ended.map((op) => {
+      const item = document.createElement("li");
+      item.append(op.name, " ");
+      if (op.archived_at) {
+        item.append(Object.assign(document.createElement("span"), {
+          className: "hint", textContent: `Archived ${utc(op.archived_at)} UTC: it and its QSOs can't be changed.`,
+        }));
+      } else {
+        const change = Object.assign(document.createElement("button"), {
+          type: "button", className: "link", textContent: "Change or archive",
+        });
+        change.setAttribute("aria-label", `Change or archive ${op.name}`);
+        change.addEventListener("click", () => openSetup(op));
+        item.append(change);
+      }
+      return item;
+    }));
   }
 
+  // -- The Log: QSOs that won't count ------------------------------------------
+
+  // The Log shows the QSOs of the operation logged in, like the map (app.js).
+  // A line over it speaks up only when some of them don't count; the totals
+  // are in the Stats box.
   async function showTally() {
     const box = $("#op-tally");
-    const id = logChoice.value;
-    if (!id) {
-      box.hidden = true;
-      return;
+    const id = operation?.id;
+    let summary = null;
+    if (id) {
+      try {
+        summary = await LabLog.api("GET", `/operations/${id}/summary`);
+      } catch { /* no line, then */ }
     }
-    let summary;
-    try {
-      summary = await LabLog.api("GET", `/operations/${id}/summary`);
-    } catch {
-      box.hidden = true;
-      return;
-    }
-    if (logChoice.value !== id) return; // changed while asking
-    box.replaceChildren();
-    const head = document.createElement("p");
-    const parts = [`${summary.name}: ${summary.qsos} QSO${summary.qsos === 1 ? "" : "s"}, ${summary.counted} counting`];
-    if (summary.outside) parts.push(`${summary.outside} outside its hours`);
-    if (summary.not_counted) parts.push(`${summary.not_counted} on a band or mode that doesn't count`);
-    head.textContent = `${parts.join(", ")}.`;
-    const op = byId(everyOperation, id);
-    if (op?.archived_at) {
-      head.append(" ", Object.assign(document.createElement("span"), {
-        className: "hint", textContent: `Archived ${utc(op.archived_at)} UTC: it and its QSOs can't be changed.`,
-      }));
-    } else if (op && mayChange(op)) {
-      const change = Object.assign(document.createElement("button"), {
-        type: "button", className: "link", textContent: op.ended ? "Change or archive" : "Change",
-      });
-      change.addEventListener("click", () => openSetup(op));
-      head.append(" ", change);
-    }
-    box.append(head);
-    // The band and mode table and the count by operator are in the Stats box.
-    box.hidden = false;
+    if (operation?.id !== id) return; // changed while asking
+    const parts = [];
+    if (summary?.outside) parts.push(`${summary.outside} outside its hours`);
+    if (summary?.not_counted) parts.push(`${summary.not_counted} on a band or mode that doesn't count`);
+    box.textContent = parts.length ? `QSOs in ${summary.name} that don't count: ${parts.join(", ")}.` : "";
+    box.hidden = parts.length === 0;
   }
 
   // -- Setting up an operation ----------------------------------------------
@@ -738,18 +726,12 @@
         LabLog.api("GET", "/operations?include_ended=true"),
       ]);
       const current = !editing || editing.id === operation?.id;
-      if (!current) refreshLog(); // changed from the Log: whatever you log as stays
+      if (!current) renderMenu(); // an ended one: whatever you log as stays
       else if (saved.ended) useOperation(null, false);
       else useOperation(byId(operations, saved.id), LabLog.layout().operation?.gota);
     } catch (e) {
       error.textContent = e.message;
     }
-  }
-
-  // The Log shows the change at once; the operation logged in stays as it was.
-  function refreshLog() {
-    renderLogChoice();
-    showTally();
   }
 
   // Archiving locks an ended operation and its QSOs for good, so they always
@@ -762,7 +744,7 @@
       await LabLog.api("POST", `/operations/${editing.id}/archive`);
       dialog.close();
       everyOperation = await LabLog.api("GET", "/operations?include_ended=true");
-      refreshLog();
+      renderMenu();
     } catch (e) {
       error.textContent = e.message;
     }
@@ -910,7 +892,6 @@
   document.addEventListener("loglab:layout-loaded", load);
   document.addEventListener("loglab:overlays-changed", load); // the overlay editor saved one
   document.addEventListener("loglab:log-loaded", showTally);
-  logChoice.addEventListener("change", () => document.dispatchEvent(new CustomEvent("loglab:log-changed")));
   document.addEventListener("loglab:entry-reset", () => {
     timeTyped = false;
     for (const { input } of drawn) input.value = "";

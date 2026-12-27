@@ -1470,7 +1470,7 @@
       button.title = `Pop out: open ${MODULES[id]} in a window of its own, to put on another screen`;
       button.setAttribute("aria-label", `Pop out ${MODULES[id]}`);
       button.addEventListener("click", () => popOut(id));
-      $("h2", moduleEl(id)).append(button);
+      ($(".log-tools", moduleEl(id)) || $("h2", moduleEl(id))).append(button);
     }
   }
 
@@ -2176,10 +2176,10 @@
     const call = $("#search").value.trim();
     if (call) params.set("call", call);
     if ($("#show-deleted").checked) params.set("include_deleted", "true");
-    // overlay.js offers to show only one operation's QSOs, like Field Day 2027.
-    if ($("#log-operation").value) params.set("operation", $("#log-operation").value);
-    // In an operation the Log shows the operator's own QSOs or the whole club's.
-    const inOperation = Boolean($("#log-operation").value);
+    // The Log follows what the operator logs as (overlay.js): in an operation,
+    // only its QSOs, their own or the whole club's; logging everyday, every QSO.
+    const inOperation = Boolean(layout.operation);
+    if (inOperation) params.set("operation", layout.operation.id);
     $("#log-whose").hidden = !inOperation;
     $("#log-club").setAttribute("aria-checked", String(!layout.log_mine));
     for (const side of document.querySelectorAll("#log-whose [data-whose]")) {
@@ -2200,7 +2200,8 @@
       // A click selects the row (the station profile follows it); a second click lets it go.
       row.addEventListener("click", () => selectQso(selected && selected.id === qso.id ? null : qso));
     });
-    $("#count").textContent = `${qsos.length === 100 ? "first 100" : qsos.length} shown, ${logTable.describeSort()}`;
+    $("#count").textContent = `${qsos.length === 100 ? "first 100" : qsos.length} shown`;
+    $("#count").title = logTable.describeSort();
     // Other modules that show the log (map.js) follow it.
     document.dispatchEvent(new CustomEvent("loglab:log-loaded"));
   }
@@ -2857,6 +2858,28 @@
       searchTimer = setTimeout(loadLog, 250);
     });
     $("#show-deleted").addEventListener("change", loadLog);
+    // Finding a call and showing deleted QSOs wait behind the magnifier.
+    // Folding them away clears them, so the Log is never narrowed unseen.
+    const showFind = (open) => {
+      $("#log-filters").hidden = !open;
+      $("#log-find").setAttribute("aria-expanded", String(open));
+      if (open) {
+        $("#search").focus();
+        return;
+      }
+      clearTimeout(searchTimer);
+      const narrowed = $("#search").value.trim() !== "" || $("#show-deleted").checked;
+      $("#search").value = "";
+      $("#show-deleted").checked = false;
+      if (narrowed) loadLog();
+    };
+    $("#log-find").addEventListener("click", () => showFind($("#log-filters").hidden));
+    $("#log-filters").addEventListener("keydown", (event) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      showFind(false);
+      $("#log-find").focus();
+    });
     // A slide between My QSOs and Club QSOs; either name moves it there.
     const showMine = (mine) => {
       layout.log_mine = mine;

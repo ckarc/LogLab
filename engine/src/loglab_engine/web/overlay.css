@@ -110,6 +110,8 @@
 .op-limit-buttons { display: flex; gap: 6px; margin-top: 6px; }
 .op-limit-buttons button { padding: 2px 10px; font-size: 13px; }
 #op-when.warn { color: var(--danger); font-weight: 600; }
-.log-operation { width: auto; flex: 0 1 260px; }
 .op-tally { margin: 0 0 12px; font-size: 14px; }
-.op-tally p { margin: 0 0 8px; }
+/* The Menu's list of ended operations. */
+#op-ended summary { cursor: pointer; font-size: 14px; }
+#op-ended ul { margin: 6px 0 0; padding: 0; list-style: none; font-size: 14px; }
+#op-ended li { padding: 3px 0; }
