@@ -999,6 +999,7 @@
       g.setAttribute("transform", `translate(${g.dataset.x} ${g.dataset.y}) scale(${s})`);
     }
     $("#map-fit").disabled = view.w >= full.w;
+    $("#map-hint").classList.toggle("gone", view.w < full.w);
   }
 
   function clampView() {
@@ -1039,21 +1040,62 @@
     };
   }
 
+  // The mouse wheel over the map zooms it about the pointer: up zooms in,
+  // down zooms out. Once the whole map shows, wheeling down scrolls the
+  // page as usual, so the map never traps the page. A trackpad's small
+  // movements zoom a little each; a mouse notch zooms by a quarter.
   svg.addEventListener("wheel", (event) => {
-    // Only with Ctrl (or a trackpad pinch, which sends it), so the page still scrolls.
-    if (!view || !event.ctrlKey) return;
+    if (!view || event.deltaY === 0) return;
+    const out = event.deltaY > 0;
+    if (out && view.w >= full.w) return;
     event.preventDefault();
+    const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 40
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * 400 : event.deltaY;
+    const factor = Math.min(1.6, Math.max(1 / 1.6, Math.exp(-pixels * 0.0022)));
     const p = mapPoint(event);
-    zoom(event.deltaY < 0 ? 1.25 : 0.8, p.x, p.y);
+    zoom(factor, p.x, p.y);
   }, { passive: false });
 
+  // Grab and move once zoomed in, with a mouse, pen or one finger; two
+  // fingers pinch to zoom and move together. A grab that moves more than a
+  // few pixels is a move, never a tap on what is under it.
+  const pointers = new Map();
   let drag = null;
+  let pinch = null;
+  const startPinch = () => {
+    const [a, b] = [...pointers.values()];
+    const r = svg.getBoundingClientRect();
+    const mid = { clientX: (a.x + b.x) / 2, clientY: (a.y + b.y) / 2 };
+    pinch = { distance: Math.max(1, Math.hypot(a.x - b.x, a.y - b.y)), at: mapPoint(mid), view: { ...view }, r };
+    if (drag) drag.moved = true;
+  };
   svg.addEventListener("pointerdown", (event) => {
-    if (!view || event.button !== 0 || view.w >= full.w) return;
-    drag = { id: event.pointerId, x: event.clientX, y: event.clientY, view: { ...view }, moved: false };
+    if (!view || (event.pointerType === "mouse" && event.button !== 0)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pointers.size === 2) {
+      for (const id of pointers.keys()) if (svg.hasPointerCapture && !svg.hasPointerCapture(id)) svg.setPointerCapture(id);
+      startPinch();
+      return;
+    }
+    if (pointers.size === 1) drag = { id: event.pointerId, x: event.clientX, y: event.clientY, view: { ...view }, moved: false };
   });
   svg.addEventListener("pointermove", (event) => {
-    if (!drag || drag.id !== event.pointerId) return;
+    if (!pointers.has(event.pointerId)) return;
+    pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (pinch && pointers.size === 2) {
+      const [a, b] = [...pointers.values()];
+      const factor = Math.hypot(a.x - b.x, a.y - b.y) / pinch.distance;
+      const w = Math.min(full.w, Math.max(full.w / MAX_ZOOM, pinch.view.w / factor));
+      const h = w * (full.h / full.w);
+      // The map point first under the fingers' middle stays under it.
+      const fx = ((a.x + b.x) / 2 - pinch.r.left) / pinch.r.width;
+      const fy = ((a.y + b.y) / 2 - pinch.r.top) / pinch.r.height;
+      view = { x: pinch.at.x - fx * w, y: pinch.at.y - fy * h, w, h, tab };
+      clampView();
+      showView();
+      return;
+    }
+    if (!drag || drag.id !== event.pointerId || view.w >= full.w) return;
     const r = svg.getBoundingClientRect();
     const dx = event.clientX - drag.x;
     const dy = event.clientY - drag.y;
@@ -1064,7 +1106,17 @@
     clampView();
     showView();
   });
-  const endDrag = () => { setTimeout(() => { drag = null; }, 0); };
+  const endDrag = (event) => {
+    pointers.delete(event.pointerId);
+    if (pointers.size < 2) pinch = null;
+    // A finger left after a pinch moves on from where it is now.
+    if (pointers.size === 1 && drag) {
+      const [[id, at]] = [...pointers.entries()];
+      drag = { id, x: at.x, y: at.y, view: { ...view }, moved: true };
+      return;
+    }
+    if (pointers.size === 0) setTimeout(() => { if (pointers.size === 0) drag = null; }, 0);
+  };
   svg.addEventListener("pointerup", endDrag);
   svg.addEventListener("pointercancel", endDrag);
   svg.addEventListener("dblclick", (event) => {
