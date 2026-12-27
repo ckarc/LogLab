@@ -58,6 +58,7 @@
     if (out.already_deleted) parts.push(`${plural(out.already_deleted, "QSO was", "QSOs were")} deleted before and stay deleted.`);
     if (out.repeated) parts.push(`${plural(out.repeated, "QSO was", "QSOs were")} in the file twice and came in once.`);
     if (out.outside_hours) parts.push(`${plural(out.outside_hours, "QSO was", "QSOs were")} outside the operation's hours and left out.`);
+    if (out.outside_limits) parts.push(`${plural(out.outside_limits, "QSO was", "QSOs were")} on a band or mode the operation doesn't take and left out.`);
     if (out.no_time) parts.push(`${plural(out.no_time, "QSO has", "QSOs have")} no date or time, so they can't go in an operation; import them with No operation.`);
     return parts.join(" ");
   }

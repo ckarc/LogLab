@@ -21,8 +21,9 @@
   // ADIF 3.1.7 band and mode enumerations most used on the air.
   const BANDS = ["160m", "80m", "60m", "40m", "30m", "20m", "17m", "15m", "12m", "10m", "6m", "2m", "1.25m", "70cm"];
   const MODES = ["SSB", "CW", "FT8", "FT4", "FM", "AM", "RTTY", "PSK", "DIGITALVOICE", "JS8", "OLIVIA", "SSTV"];
-  // FT4 is a submode of MFSK in ADIF; the entry form writes it correctly.
-  const SUBMODE_OF = { FT4: "MFSK", JS8: "MFSK" };
+  // FT4, JS8, FST4, FST4W and Q65 are submodes of MFSK in ADIF 3.1.6; the
+  // entry form writes them correctly.
+  const SUBMODE_OF = { FT4: "MFSK", JS8: "MFSK", FST4: "MFSK", FST4W: "MFSK", Q65: "MFSK" };
 
   const MODULES = {
     entry: "New QSO", profile: "Station profile", log: "Log",
@@ -202,6 +203,10 @@
     expander: (options) => expander(options),
     solo: () => SOLO, // the box this window was popped out for, or null on the workspace
     rowsHeight: (table, count) => rowsHeight(table, count),
+    // The bands and modes New QSO offers: an operation's own, or (null) the usual ones (overlay.js).
+    entryChoices: (bands, modes) => entryChoices(bands, modes),
+    usualBands: BANDS,
+    usualModes: MODES,
   });
 
   function describe(data) {
@@ -1782,6 +1787,21 @@
       option.value = value;
       option.textContent = value;
       select.append(option);
+    }
+  }
+
+  // New QSO offers only the bands and modes the operation takes (the Engine
+  // refuses the rest), or the usual ones with no operation, or one that takes
+  // any. The band and mode picked stay if they are still offered; otherwise
+  // the first one offered is picked.
+  function entryChoices(bands, modes) {
+    const form = $("#entry");
+    for (const [select, values] of [[form.BAND, bands || BANDS], [form.MODE, modes || MODES]]) {
+      const was = select.value;
+      select.replaceChildren();
+      fillSelect(select, values);
+      select.value = values.includes(was) ? was : values[0];
+      if (select.value !== was) select.dispatchEvent(new Event("change"));
     }
   }
 

@@ -434,3 +434,107 @@ def test_only_who_may_change_an_operation_archives_it(
 ) -> None:
     """An operator who isn't an administrator can't archive the club's operation (XXI)."""
     assert _archive(client, w0xyz, field_day) == 403
+
+
+WFD = {
+    "overlay": "wfd",
+    "name": "Winter Field Day 2027",
+    "station_call": "W0CK",
+    "sent": {"class": "2O", "section": "KS"},
+    "bands": ["80m", "40m", "20m"],
+    "modes": ["CW", "SSB"],
+}
+
+
+def _wfd_qso(band: str, mode: str, call: str = "W1AW") -> list[dict[str, str]]:
+    return [
+        {"name": "CALL", "value": call},
+        {"name": "QSO_DATE", "value": "20270123"},
+        {"name": "TIME_ON", "value": "1830"},
+        {"name": "BAND", "value": band},
+        {"name": "MODE", "value": mode},
+        {"name": "CLASS", "value": "1H"},
+        {"name": "ARRL_SECT", "value": "CT"},
+    ]
+
+
+def test_an_operation_keeps_the_bands_and_modes_picked(
+    client: TestClient, k9ksu: dict[str, str]
+) -> None:
+    """The picks are kept in the order offered, and offered to every position."""
+    body = {**WFD, "bands": ["20m", "80m", "40m"], "modes": ["SSB", "CW"]}
+    response = client.post("/api/v1/operations", headers=k9ksu, json=body)
+    assert response.status_code == 201, response.text
+    op = response.json()
+    assert (op["bands"], op["modes"]) == (["80m", "40m", "20m"], ["SSB", "CW"])
+    listed = client.get("/api/v1/overlays/wfd", headers=k9ksu).json()
+    assert "30m" not in listed["offered_bands"]
+    assert "FT8" not in listed["offered_modes"]
+    older = client.post("/api/v1/operations", headers=k9ksu, json=FIELD_DAY).json()
+    assert (older["bands"], older["modes"]) == (None, None)
+
+
+def test_only_what_the_rules_allow_can_be_picked(client: TestClient, k9ksu: dict[str, str]) -> None:
+    """WFD 2027 rules: no 30 m and no FT8, so neither can be picked; nor can nothing."""
+    warc = client.post("/api/v1/operations", headers=k9ksu, json={**WFD, "bands": ["30m"]})
+    assert warc.status_code == 422
+    assert "30m" in warc.json()["detail"]
+    ft8 = client.post("/api/v1/operations", headers=k9ksu, json={**WFD, "modes": ["CW", "FT8"]})
+    assert ft8.status_code == 422
+    assert "FT8" in ft8.json()["detail"]
+    empty = client.post("/api/v1/operations", headers=k9ksu, json={**WFD, "modes": []})
+    assert empty.status_code == 422
+
+
+def test_a_qso_on_a_band_or_mode_not_picked_is_refused(
+    client: TestClient, k9ksu: dict[str, str]
+) -> None:
+    """The Engine refuses it, and the check says so before it is stored."""
+    op = client.post("/api/v1/operations", headers=k9ksu, json=WFD).json()
+    ref = {"id": op["id"]}
+    ok = client.post(
+        "/api/v1/qsos", headers=k9ksu, json={"fields": _wfd_qso("40m", "CW"), "operation": ref}
+    )
+    assert ok.status_code == 201, ok.text
+    for band, mode in (("15m", "CW"), ("40m", "RTTY")):
+        body = {"fields": _wfd_qso(band, mode, "K0AB"), "operation": ref}
+        check = client.post("/api/v1/overlays/wfd/check", headers=k9ksu, json=body).json()
+        assert check["status"] == "not_counted"
+        assert "doesn't take" in check["message"]
+        refused = client.post("/api/v1/qsos", headers=k9ksu, json=body)
+        assert refused.status_code == 409
+        assert f"{band if band != '40m' else mode} is not one of its" in refused.json()["detail"]
+    summary = client.get(f"/api/v1/operations/{op['id']}/summary", headers=k9ksu).json()
+    assert summary["qsos"] == 1
+
+
+def test_a_qso_cannot_be_edited_onto_a_band_not_picked(
+    client: TestClient, k9ksu: dict[str, str]
+) -> None:
+    """An edit is checked too; a QSO logged before the picks were narrowed can still be fixed."""
+    op = client.post("/api/v1/operations", headers=k9ksu, json=WFD).json()
+    ref = {"id": op["id"]}
+    body = {"fields": _wfd_qso("20m", "SSB"), "operation": ref}
+    qso = client.post("/api/v1/qsos", headers=k9ksu, json=body).json()["qso"]
+    moved = [{**f, "value": "15m"} if f["name"] == "BAND" else f for f in qso["fields"]]
+    edit = {"base_version": qso["version"], "fields": moved}
+    refused = client.put(f"/api/v1/qsos/{qso['id']}", headers=k9ksu, json=edit)
+    assert refused.status_code == 422
+    assert "15m" in refused.json()["detail"]
+    # Narrowed afterwards: the QSO stays in the log, is no longer counted, and
+    # can still be edited as long as it stays on its band and mode.
+    narrowed = {**WFD, "modes": ["CW"]}
+    assert (
+        client.put(f"/api/v1/operations/{op['id']}", headers=k9ksu, json=narrowed).status_code
+        == 200
+    )
+    summary = client.get(f"/api/v1/operations/{op['id']}/summary", headers=k9ksu).json()
+    assert (summary["qsos"], summary["counted"], summary["not_counted"]) == (1, 0, 1)
+    stats = client.get(f"/api/v1/operations/{op['id']}/stats", headers=k9ksu).json()
+    assert (stats["qsos"], stats["not_counted"]) == (1, 1)
+    named = [
+        {**f, "value": "Fixed the comment"} if f["name"] == "COMMENT" else f for f in qso["fields"]
+    ]
+    named.append({"name": "COMMENT", "value": "Fixed the comment"})
+    fixed = {"base_version": qso["version"], "fields": named}
+    assert client.put(f"/api/v1/qsos/{qso['id']}", headers=k9ksu, json=fixed).status_code == 200

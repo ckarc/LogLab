@@ -453,6 +453,7 @@
       <label class="inline" id="op-practice-field"><input type="checkbox" name="practice"> Practice: for trying LabLog. Its QSOs never go to LoTW or QRZ.com. This can't be changed later.</label>
       <label id="op-gota-field">GOTA call <input name="gota_call" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="optional; must differ from the station call"></label>
       <div id="op-sent"></div>
+      <div id="op-limits"></div>
       <div class="actions">
         <button type="submit">Save</button>
         <button type="button" id="op-end" class="danger" hidden>End this operation</button>
@@ -470,7 +471,7 @@
       <label>ADIF file <input name="file" type="file" accept=".adi,.adif,.txt" required></label>
       <fieldset id="import-where" class="import-where" hidden>
         <legend>Log them in</legend>
-        <label class="inline"><input type="radio" name="where" value="operation" checked> <span id="import-op-name"></span>: only QSOs made during its hours, logged as if typed there</label>
+        <label class="inline"><input type="radio" name="where" value="operation" checked> <span id="import-op-name"></span>: only QSOs made during its hours on its bands and modes, logged as if typed there</label>
         <label class="inline"><input type="radio" name="where" value="none"> No operation: older QSOs, kept just as the file has them</label>
       </fieldset>
       <p class="hint">If your QRZ.com logbook is set up, new QSOs are copied there like typed ones. Nothing goes to LoTW until you press Send there.</p>
