@@ -9,7 +9,10 @@
 // stats instead: today, this week and year, bands and modes, states and
 // countries, the last two as the log names them, never guessed. Other
 // workstations' QSOs arrive by asking the Engine again every so often, over
-// the local network, while the box is on screen (Principle V).
+// the local network, while the box is on screen (Principle V). In an
+// operation a slide picks Team (everyone's QSOs) or Me (only the signed-in
+// operator's); the pick is kept with the operator's layout. With Me, the
+// team's QSOs still decide what is a dupe, as the contest scores one log.
 "use strict";
 
 (() => {
@@ -20,6 +23,7 @@
   const EVERY_MS = 20000;
   const GROUPS = ["CW", "Digital", "Phone"];
   let asking = null;
+  let again = false;
 
   // The hourly chart and the tables fold away under the tiles, behind a bar
   // that opens them over the page (app.js, expander). The same elements are
@@ -86,7 +90,9 @@
         const points = Object.entries(s.points).map(([g, n]) => `${g} ${n}`).join(", ");
         row.append(tile("Score", s.score, `QSO points (${points}), before the power multiplier and bonus points`));
       } else if (id === "dupes") {
-        row.append(tile("Dupes", s.dupes, "Repeat contacts on the same band and mode; they score nothing"));
+        row.append(tile("Dupes", s.dupes, s.mine
+          ? "Your contacts that repeat an earlier one by anyone on the team, on the same band and mode; they score nothing"
+          : "Repeat contacts on the same band and mode; they score nothing"));
       } else if (id === "sections") {
         row.append(tile("Sections", `${s.sections_worked}/${s.sections_total}`, "ARRL and RAC sections worked"));
       }
@@ -156,12 +162,13 @@
   }
 
   function render(s) {
-    moreLabel = "Each hour, bands and modes, operators";
-    $("#stats-scope").textContent = `${s.name} · updated ${hhmm(s.now)}`;
+    moreLabel = s.mine ? "Each hour, bands and modes" : "Each hour, bands and modes, operators";
+    $("#stats-scope").textContent = `${s.name}${s.mine ? ` · ${s.operator} only` : ""} · updated ${hhmm(s.now)}`;
     const parts = [tiles(s)];
     const panels = el("div", { className: "stat-panels" });
     for (const id of s.show) {
-      const part = id === "hourly" ? hourly(s) : id === "band_mode" ? bandMode(s) : id === "operators" ? operators(s) : null;
+      // With Me, the operators table would be one line: the tiles already say it.
+      const part = id === "hourly" ? hourly(s) : id === "band_mode" ? bandMode(s) : id === "operators" && !s.mine ? operators(s) : null;
       if (part) panels.append(part);
     }
     if (panels.children.length) {
@@ -235,9 +242,30 @@
     body.replaceChildren(...parts);
   }
 
+  // The Team / Me slide, shown only in an operation.
+  const meSlide = $("#stats-me");
+  function showWhose(op) {
+    const mine = Boolean(LabLog.layout().stats_mine);
+    $("#stats-whose").hidden = !op;
+    meSlide.setAttribute("aria-checked", String(mine));
+    for (const side of document.querySelectorAll("#stats-whose [data-whose]")) {
+      side.classList.toggle("on", (side.dataset.whose === "me") === mine);
+    }
+  }
+  function pickMine(mine) {
+    if (mine === Boolean(LabLog.layout().stats_mine)) return;
+    LabLog.useLayout({ stats_mine: mine });
+    refresh();
+  }
+  meSlide.addEventListener("click", () => pickMine(!LabLog.layout().stats_mine));
+  for (const side of document.querySelectorAll("#stats-whose [data-whose]")) {
+    side.addEventListener("click", () => pickMine(side.dataset.whose === "me"));
+  }
+
   async function refresh() {
     const signedIn = Boolean(LabLog.session());
     const op = signedIn && LabLog.layout().operation;
+    showWhose(op);
     $("#stats-none").hidden = signedIn;
     body.hidden = !signedIn;
     if (!signedIn) {
@@ -245,11 +273,17 @@
       $("#stats-error").textContent = "";
       return;
     }
-    if (!shown() || asking) return;
-    asking = LabLog.api("GET", op ? `/operations/${op.id}/stats` : "/stats/personal");
+    if (!shown()) return;
+    if (asking) {
+      again = true; // the slide moved, or the operation changed: ask once more when this answer is in
+      return;
+    }
+    const mine = Boolean(op && LabLog.layout().stats_mine);
+    asking = LabLog.api("GET", op ? `/operations/${op.id}/stats${mine ? "?mine=true" : ""}` : "/stats/personal");
     try {
       const s = await asking;
       if ((LabLog.layout().operation?.id || null) !== (op ? op.id : null)) return; // moved to another operation while asking
+      if (op && mine !== Boolean(LabLog.layout().stats_mine)) return; // the slide moved while asking
       if (op) render(s);
       else renderPersonal(s);
       $("#stats-error").textContent = "";
@@ -257,6 +291,10 @@
       $("#stats-error").textContent = `The stats could not be updated: ${e.message}`;
     } finally {
       asking = null;
+      if (again) {
+        again = false;
+        refresh();
+      }
     }
   }
 

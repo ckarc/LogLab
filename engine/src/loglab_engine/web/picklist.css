@@ -20,8 +20,38 @@
   color: var(--text);
 }
 .picklist li { padding: 6px 10px; border-radius: 6px; cursor: pointer; }
-.picklist li b { display: inline-block; min-width: 3.5em; }
+.picklist li b { font-weight: 700; }
 .picklist li:hover, .picklist li[aria-selected="true"] { background: var(--row-hover); }
 .picklist li[aria-selected="true"] { outline: 1px solid var(--ring); }
 .picklist .picklist-none { cursor: default; color: var(--muted); font-size: 13px; }
 .picklist .picklist-none:hover { background: none; }
+
+/* What the value means, under the box. In New QSO it sits on the box's
+   label line instead, and the list floats over the boxes below, so no box
+   moves while you type. */
+.picklist-name { display: block; font-weight: 500; }
+.picklist-name:empty { display: none; }
+label:has(> .picklist.floating) { position: relative; z-index: 50; }
+label:has(> .picklist.floating) > .picklist-name {
+  position: absolute;
+  top: 0;
+  right: 0;
+  max-width: 70%;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-size: 12px;
+  color: var(--accent);
+}
+.picklist.floating {
+  position: absolute;
+  top: 100%;
+  left: 0;
+  min-width: 100%;
+  width: max-content;
+  max-width: 360px;
+  z-index: 30;
+  margin-top: 4px;
+  /* The panel colour over the solid sky, so nothing shows through. */
+  background: linear-gradient(var(--panel), var(--panel)), var(--sky-1);
+}
