@@ -129,7 +129,10 @@
         "hint": "Like KS",
         "sections": true
       }
-    ]
+    ],
+    "serial": {
+      "scope": "global"
+    }
   },
   "stats": {
     "show": [
@@ -144,7 +147,6 @@
   "entry": {
     "fields": [
       "CALL",
-      "STX",
       "SRX",
       "PRECEDENCE",
       "CHECK",

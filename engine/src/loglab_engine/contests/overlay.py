@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from functools import cache
 from importlib.resources import files
 from typing import Annotated, Final, Literal, Self
@@ -26,6 +27,8 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from loglab_engine.reference.sections import section_for
 
 MAX_FILE: Final = 64 * 1024
+# An either-kind received part takes at least this many kinds of value.
+MIN_KINDS: Final = 2
 TEMPLATES: Final = "templates"
 
 _FIELD = r"^[A-Z][A-Z0-9_]{0,63}$"
@@ -147,6 +150,59 @@ class Choice(_Strict):
     name: Annotated[str, StringConstraints(min_length=1, max_length=80)]
 
 
+class Alternative(_Strict):
+    """One kind of value an either-kind received part may take, and the ADIF field it goes in.
+
+    The ARRL 10 Meter contest's received exchange is a state from W/VE and
+    Mexican stations but a serial number from DX stations (rules 4.2-4.3):
+    one box takes either, and what is typed says which field it is logged in.
+    """
+
+    field: FieldName
+    label: Annotated[str, StringConstraints(min_length=1, max_length=40)]
+    pattern: Annotated[str, StringConstraints(min_length=1, max_length=200)] | None = None
+    sections: bool = False
+    also: Annotated[
+        tuple[Annotated[str, StringConstraints(pattern=r"^[A-Z]{1,8}$")], ...], Field(max_length=10)
+    ] = ()
+
+    @model_validator(mode="after")
+    def _checkable(self) -> Self:
+        if self.pattern is None and not self.sections:
+            msg = f"{self.field}: give a pattern or sections"
+            raise ValueError(msg)
+        if self.pattern is not None:
+            try:
+                re.compile(self.pattern)
+            except re.error as error:
+                msg = f"{self.field}: the pattern is not valid: {error}"
+                raise ValueError(msg) from error
+        return self
+
+    def accepts(self, value: str) -> bool:
+        """Whether ``value`` is well formed for this kind."""
+        value = value.strip().upper()
+        if value in self.also:
+            return True
+        if self.sections and section_for(value) is not None:
+            return True
+        return self.pattern is not None and re.fullmatch(self.pattern, value) is not None
+
+
+Condition = dict[Key, tuple[Annotated[str, StringConstraints(pattern=r"^[A-Z0-9]{1,8}$")], ...]]
+
+
+def holds(when: Mapping[str, tuple[str, ...]] | None, sent: Mapping[str, str]) -> bool:
+    """Whether a ``when`` condition holds for an operation's sent exchange.
+
+    No condition always holds. Otherwise each named sent part's value must
+    be one of those listed.
+    """
+    if not when:
+        return True
+    return all((sent.get(key) or "").strip().upper() in values for key, values in when.items())
+
+
 class ExchangePart(_Strict):
     """One part of an exchange.
 
@@ -162,10 +218,19 @@ class ExchangePart(_Strict):
     offers every section by itself; its ``choices`` only name the ``also``
     values, like ``MX`` for Mexico. Every choice must pass the part's own
     check, so the pick list never offers a value the Engine would refuse.
+
+    A sent part with ``when`` applies only when the operation's earlier sent
+    parts have the values it lists, like a 10 Meter contest station's state,
+    sent only by W/VE and Mexican stations. A received part with ``either``
+    is one New QSO box, called ``box``, that takes any of its kinds of value;
+    the first kind a value fits says which ADIF field it is logged in.
     """
 
     key: Key
     field: FieldName | None = None
+    box: FieldName | None = None
+    either: Annotated[tuple[Alternative, ...], Field(max_length=4)] = ()
+    when: Condition | None = None
     label: Annotated[str, StringConstraints(min_length=1, max_length=40)]
     hint: Annotated[str, StringConstraints(max_length=200)] = ""
     pattern: Annotated[str, StringConstraints(min_length=1, max_length=200)] | None = None
@@ -179,6 +244,20 @@ class ExchangePart(_Strict):
 
     @model_validator(mode="after")
     def _checkable(self) -> Self:
+        if self.either:
+            if len(self.either) < MIN_KINDS:
+                msg = f"{self.key}: an either-kind part needs at least two kinds"
+                raise ValueError(msg)
+            if self.box is None or self.field is not None or self.pattern is not None:
+                msg = f"{self.key}: an either-kind part names its box, and no field or pattern"
+                raise ValueError(msg)
+            if self.sections or self.also or self.choices or self.counted:
+                msg = f"{self.key}: an either-kind part's kinds say what they take"
+                raise ValueError(msg)
+            return self
+        if self.box is not None:
+            msg = f"{self.key}: only an either-kind part names a box"
+            raise ValueError(msg)
         if self.pattern is None and not self.sections:
             msg = f"{self.key}: give a pattern or sections"
             raise ValueError(msg)
@@ -202,8 +281,14 @@ class ExchangePart(_Strict):
                 raise ValueError(msg)
         return self
 
+    def kind_of(self, value: str) -> Alternative | None:
+        """The first kind of an either-kind part that ``value`` fits, or ``None``."""
+        return next((a for a in self.either if a.accepts(value)), None)
+
     def accepts(self, value: str) -> bool:
         """Whether ``value`` is well formed for this part."""
+        if self.either:
+            return self.kind_of(value) is not None
         value = value.strip().upper()
         if value in self.also:
             return True
@@ -212,17 +297,63 @@ class ExchangePart(_Strict):
         return self.pattern is not None and re.fullmatch(self.pattern, value) is not None
 
 
+SerialScope = Literal["global", "band", "mode", "band_mode", "transmitter", "session"]
+_HHMM = r"^([01][0-9]|2[0-3]):[0-5][0-9]$"
+
+
+class Serial(_Strict):
+    """How a contest numbers its QSOs: which sequence each sent serial number comes from.
+
+    The serial number engine (:mod:`loglab_engine.serials`) hands out the
+    numbers; this only says how they are grouped. ``scope`` is ``global``
+    (one sequence for the whole operation, like CQ WPX single-operator and
+    Multi-One, rules VI.C.1), ``band`` (one per band, like WPX Multi-Two and
+    up, VI.C.2-4), ``mode`` (one per mode group: CW, Phone, Digital),
+    ``band_mode`` (one per band and mode group), ``transmitter`` (one per
+    operating position) or ``session`` (one per period, starting again at
+    each UTC time of day in ``sessions``). A contest with no serial number
+    has no ``serial`` at all.
+
+    ``blocks`` lets each position hold that many numbers ahead, so it can go
+    on numbering while the Engine can't be reached. It leaves gaps and sends
+    numbers out of order, so a template turns it on only for a contest whose
+    rules accept that, like the PA QSO Party (rule 5.a). ``when`` limits the
+    serial number to stations whose sent exchange says so, like the 10 Meter
+    contest's DX stations (rule 4.3).
+    """
+
+    scope: SerialScope = "global"
+    sessions: Annotated[
+        tuple[Annotated[str, StringConstraints(pattern=_HHMM)], ...], Field(max_length=24)
+    ] = ()
+    blocks: Annotated[int, Field(ge=0, le=20)] = 0
+    when: Condition | None = None
+
+    @model_validator(mode="after")
+    def _sessions(self) -> Self:
+        if (self.scope == "session") != bool(self.sessions):
+            msg = "a session serial number gives the times its sessions start, and only it does"
+            raise ValueError(msg)
+        if list(self.sessions) != sorted(set(self.sessions)):
+            msg = "session start times are listed once each, earliest first"
+            raise ValueError(msg)
+        return self
+
+
 class Exchange(_Strict):
     """What a station sends and receives.
 
     ``sent`` is set once for the whole operation (a club's class and section);
     ``sent_fields`` say which ADIF fields of each QSO it fills, with
-    ``{key}`` replaced by that part's value. ``received`` is typed for each QSO.
+    ``{key}`` replaced by that part's value, and ``{serial}`` by the QSO's
+    sent serial number when ``serial`` says the contest has one. That number
+    is always logged in ``STX`` too. ``received`` is typed for each QSO.
     """
 
     sent: Annotated[tuple[ExchangePart, ...], Field(max_length=6)]
     sent_fields: dict[FieldName, Annotated[str, StringConstraints(max_length=100)]]
     received: Annotated[tuple[ExchangePart, ...], Field(max_length=6)]
+    serial: Serial | None = None
 
     @model_validator(mode="after")
     def _keys(self) -> Self:
@@ -230,15 +361,41 @@ class Exchange(_Strict):
         if len(keys) != len(set(keys)):
             msg = "each sent part needs its own key"
             raise ValueError(msg)
+        named = {*keys, "serial"} if self.serial is not None else set(keys)
         for template in self.sent_fields.values():
-            unknown = set(re.findall(r"\{([a-z0-9_]+)\}", template)) - set(keys)
+            unknown = set(re.findall(r"\{([a-z0-9_]+)\}", template)) - named
             if unknown:
                 msg = f"sent_fields names parts that are not sent: {sorted(unknown)}"
                 raise ValueError(msg)
-        if any(p.field is None for p in self.received):
+        if "STX" in self.sent_fields and self.serial is not None:
+            msg = "the serial number is logged in STX by itself; sent_fields doesn't name STX"
+            raise ValueError(msg)
+        for at, part in enumerate(self.sent):
+            if part.either:
+                msg = f"{part.key}: only a received part takes either kind"
+                raise ValueError(msg)
+            earlier = set(keys[:at])
+            if part.when and not set(part.when) <= earlier:
+                msg = f"{part.key}: when names only sent parts listed before it"
+                raise ValueError(msg)
+        if self.serial is not None and self.serial.when and not set(self.serial.when) <= set(keys):
+            msg = "the serial number's when names only sent parts"
+            raise ValueError(msg)
+        if any(p.field is None and not p.either for p in self.received):
             msg = "each received part names the ADIF field it is logged in"
             raise ValueError(msg)
+        if any(p.when for p in self.received):
+            msg = "only a sent part has a when"
+            raise ValueError(msg)
         return self
+
+    def applies(self, part: ExchangePart, sent: Mapping[str, str]) -> bool:
+        """Whether sent ``part`` is part of this operation's exchange, given what it sends."""
+        return holds(part.when, sent)
+
+    def numbered(self, sent: Mapping[str, str]) -> bool:
+        """Whether an operation sending ``sent`` sends a serial number with each QSO."""
+        return self.serial is not None and holds(self.serial.when, sent)
 
 
 ModuleId = Annotated[str, StringConstraints(pattern=r"^[a-z][a-z0-9-]{0,31}$")]
