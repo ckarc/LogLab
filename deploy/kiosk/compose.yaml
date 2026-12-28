@@ -41,6 +41,8 @@ services:
     environment:
       LABLOG_DATABASE: "host=127.0.0.1 dbname=loglab user=lablog password=${LABLOG_DB_PASSWORD:?run install.sh first}"
       LABLOG_MQTT: "127.0.0.1:1883"
+      # https:// on port 8073 too; the certificate the PCs trust is kept here.
+      LABLOG_HTTPS_DIR: /state/https
       LABLOG_SESSION_FILE: /state/session
     volumes:
       - state:/state

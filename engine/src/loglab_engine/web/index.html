@@ -16,6 +16,7 @@
   <link rel="stylesheet" href="/static/stats.css">
   <link rel="stylesheet" href="/static/objectives.css">
   <link rel="stylesheet" href="/static/licenses.css">
+  <link rel="stylesheet" href="/static/secure.css">
   <link rel="stylesheet" href="/static/parks.css">
   <link rel="stylesheet" href="/static/picklist.css">
   <link rel="stylesheet" href="/static/navigator.css">
@@ -47,6 +48,7 @@
   <script src="/static/lab-profiles.js" defer></script>
   <script src="/static/cleanup.js" defer></script>
   <script src="/static/demo.js" defer></script>
+  <script src="/static/secure.js" defer></script>
   <script src="/static/licenses.js" defer></script>
   <script src="/static/parks.js" defer></script>
   <script src="/static/import.js" defer></script>
@@ -379,6 +381,7 @@
           <button type="button" class="link" data-menu-opens="lotw-open">LoTW</button>
           <button type="button" class="link" id="licenses-open">US and Canada call lists</button>
           <button type="button" class="link" id="parks-open">POTA park list</button>
+          <button type="button" class="link" id="secure-open" hidden>Secure address for this computer</button>
         </div>
       </div>
     </details>
@@ -579,6 +582,46 @@
     <div class="actions">
       <button type="button" id="cleanup-clear" class="danger" disabled>Clear them</button>
       <button type="button" id="cleanup-close" class="secondary">Close</button>
+    </div>
+    <p class="error" role="alert"></p>
+  </dialog>
+
+  <dialog id="secure-dialog" class="card qrz-dialog secure-dialog" aria-labelledby="secure-title">
+    <h2 id="secure-title">Secure address for this computer</h2>
+    <p id="secure-state" class="hint"></p>
+    <div id="secure-steps">
+      <p><a href="/api/v1/secure-address/certificate" download="LabLog.crt">Download LabLog's certificate</a></p>
+      <p class="hint">If the browser warns about the download, choose <strong>Keep</strong>. Then, once on each computer or tablet:</p>
+      <details open>
+        <summary>Windows</summary>
+        <ol>
+          <li>Open the downloaded <strong>LabLog.crt</strong> and press <strong>Install Certificate…</strong></li>
+          <li>Leave <strong>Current User</strong> picked and press <strong>Next</strong>.</li>
+          <li>Pick <strong>Place all certificates in the following store</strong>, press <strong>Browse…</strong>, pick <strong>Trusted Root Certification Authorities</strong> and press <strong>OK</strong>.</li>
+          <li>Press <strong>Next</strong>, then <strong>Finish</strong>, and answer <strong>Yes</strong>.</li>
+          <li>Close every browser window and open LabLog again.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>iPad or iPhone</summary>
+        <ol>
+          <li>Do the download in Safari and allow it.</li>
+          <li>In Settings, tap <strong>Profile Downloaded</strong>, then <strong>Install</strong>.</li>
+          <li>In Settings &gt; General &gt; About &gt; <strong>Certificate Trust Settings</strong>, turn LabLog on.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Android</summary>
+        <ol>
+          <li>In Settings, search for <strong>CA certificate</strong> and tap it.</li>
+          <li>Tap <strong>Install anyway</strong> and pick <strong>LabLog.crt</strong>.</li>
+        </ol>
+      </details>
+      <p class="hint">The certificate works only for addresses on a local network, never for a website. It is named <strong id="secure-name"></strong>, with SHA-256 fingerprint <span id="secure-fingerprint" class="secure-fingerprint"></span></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="secure-try">Try the secure address</button>
+      <button type="button" id="secure-close" class="secondary">Close</button>
     </div>
     <p class="error" role="alert"></p>
   </dialog>

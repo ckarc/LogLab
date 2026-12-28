@@ -1,0 +1,10 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* The secure address dialog (secure.js). */
+.secure-dialog a { color: var(--accent); }
+.secure-dialog details { margin: 10px 0; }
+.secure-dialog summary { cursor: pointer; font-weight: 600; }
+.secure-dialog ol { margin: 8px 0; padding-left: 22px; }
+.secure-dialog li { margin: 5px 0; }
+.secure-fingerprint { font-family: ui-monospace, monospace; font-size: 0.85em; overflow-wrap: anywhere; }

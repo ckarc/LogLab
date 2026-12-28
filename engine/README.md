@@ -296,7 +296,24 @@ own reference is at `/api/docs`.
   to replace a QSO, so QSOs QRZ.com got another way (from LoTW, say) are
   never changed or removed.
 - The server listens only on this computer by default. `--host` and `--port`
-  change that; there is no HTTPS yet, so do not open it to the internet.
+  change that. It is made for a local network; do not open it to the internet.
+- `--https-dir FOLDER` (or `$LABLOG_HTTPS_DIR`) makes it answer at `https://`
+  too, **at the same address and port**; `http://` keeps working, and Station
+  Agents go on using it. Browsers only let the page open while the Engine is
+  out of reach when it came from a trusted `https://` address (or
+  `127.0.0.1`). Public certificates need the internet every few weeks, so the
+  Engine makes an authority of its own, once, kept in that folder
+  (`authority.pem`, readable only by its user), and signs its own
+  certificates for whichever of its addresses a browser used (Principle V).
+  Each computer is told once to trust it: **Menu > Connections > Secure
+  address for this computer** has the certificate and the steps
+  (`GET /api/v1/secure-address` and `/secure-address/certificate`, no sign-in
+  needed). From then on the page at `http://` goes to `https://` by itself,
+  unless QSOs are still waiting in that page's journal. The authority is
+  limited, in the certificate itself, to private network addresses and local
+  names, so it can never vouch for a site on the internet. Keep the folder: a
+  new authority means setting up every computer again. If it can't be read,
+  the Engine says so and serves `http://` only.
 
 Migrations are numbered SQL files in `src/loglab_engine/store/migrations`.
 Each runs in its own transaction and is recorded with its SHA-256; if an
