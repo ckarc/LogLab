@@ -31,7 +31,7 @@ from __future__ import annotations
 from collections import Counter
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, timedelta
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 
 from loglab_engine.contests.dupes import classify, park_key
 from loglab_engine.contests.limits import outside as outside_limits
@@ -48,6 +48,9 @@ RATE_WINDOW: Final = timedelta(minutes=10)
 # for an operation with no start time, a week for one with hours.
 MAX_HOURS: Final = 48
 MAX_HOURS_SET: Final = 7 * 24
+
+# Whether a QSO counts, and if not, why.
+Standing = Literal["counted", "outside", "not_counted", "dupe"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -117,7 +120,8 @@ class Stats:
     out, and ``dupes`` repeat an earlier contact. ``counted`` are the rest.
     ``last_hour`` and ``last_10`` count QSOs made in the hour and ten minutes
     up to ``now``; ``best_hour`` is the hour with the most. ``score`` is
-    ``None`` when the overlay gives no points.
+    ``None`` when the overlay gives no points. ``standings`` says of each QSO
+    in ``qsos``, in the order given, whether it counts.
     """
 
     now: datetime
@@ -139,6 +143,7 @@ class Stats:
     points: Mapping[str, int] = field(default_factory=dict)
     activations: tuple[Activation, ...] = ()
     p2p: int = 0
+    standings: tuple[Standing, ...] = ()
 
 
 def _get(fields: Mapping[str, str], name: str) -> str:
@@ -204,6 +209,7 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
 
     total = outside = not_counted = dupes = last_hour = last_10 = 0
     made: list[datetime] = []
+    standings: list[Standing] = []
     seen: set[tuple[str, ...]] = set()
     by_band_mode: Counter[tuple[str, str]] = Counter()
     band_mode_points: Counter[tuple[str, str]] = Counter()
@@ -225,6 +231,7 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
         if counts:
             total += 1
             op.qsos += 1
+            standings.append("counted")
             if q.qso_start is not None:
                 made.append(q.qso_start)
                 if now - HOUR < q.qso_start <= now:
@@ -236,17 +243,23 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
             (starts_at is None or q.qso_start >= starts_at)
             and (ends_at is None or q.qso_start <= ends_at)
         ):
-            outside += int(counts)
+            if counts:
+                outside += 1
+                standings[-1] = "outside"
             continue
         if outside_limits(q.fields, bands, modes, overlay) is not None:
-            not_counted += int(counts)
+            if counts:
+                not_counted += 1
+                standings[-1] = "not_counted"
             continue
         band: str | None
         group: str | None
         if contest and overlay is not None:
             band, group = classify(overlay, q.fields)
             if band is None or group is None:
-                not_counted += int(counts)
+                if counts:
+                    not_counted += 1
+                    standings[-1] = "not_counted"
                 continue
         else:
             band, group = _get(q.fields, "BAND").lower() or "?", _get(q.fields, "MODE") or "?"
@@ -266,7 +279,9 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
                 *park_key(q.fields, per),
             )
             if key in seen:
-                dupes += int(counts)
+                if counts:
+                    dupes += 1
+                    standings[-1] = "dupe"
                 continue
             seen.add(key)
         if not counts:
@@ -325,7 +340,17 @@ def operation_stats(  # noqa: PLR0912, PLR0913, PLR0915 - one pass over the oper
         if program is not None
         else (),
         p2p=p2p,
+        standings=tuple(standings),
     )
 
 
-__all__ = ["Activation", "BandMode", "Hour", "Logged", "OperatorStats", "Stats", "operation_stats"]
+__all__ = [
+    "Activation",
+    "BandMode",
+    "Hour",
+    "Logged",
+    "OperatorStats",
+    "Standing",
+    "Stats",
+    "operation_stats",
+]

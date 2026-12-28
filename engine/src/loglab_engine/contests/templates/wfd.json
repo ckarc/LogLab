@@ -125,6 +125,29 @@
     "points": {"CW": 2, "Digital": 2, "Phone": 1},
     "satellite_points": false
   },
+  "cabrillo": {
+    "sent": [{"fields": ["STX_STRING"], "label": "Class and section sent", "width": 7}],
+    "received": [
+      {"fields": ["CLASS"], "label": "Class", "width": 3},
+      {"fields": ["ARRL_SECT"], "label": "Section", "width": 3}
+    ],
+    "location": "section",
+    "extra": {"X-EXCHANGE": "class"},
+    "categories": [
+      {
+        "key": "power",
+        "label": "Power",
+        "choices": [
+          {"value": "QRP", "name": "QRP: 10 watts or less on phone, 5 or less on CW and digital"},
+          {"value": "LOW", "name": "Low: 100 watts or less"}
+        ]
+      }
+    ],
+    "submit": "https://winterfieldday.org/submit_report.php",
+    "notes": [
+      "Pick your completed objectives again on the Winter Field Day page when you send the log. Keep the file's name: it must be your event callsign."
+    ]
+  },
   "entry": {
     "fields": [
       "CALL",

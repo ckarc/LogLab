@@ -192,6 +192,17 @@ own reference is at `/api/docs`.
   QSO by QSO: **Fields** is the one place that sets them. A field left empty
   is not saved. The choice is saved with the layout, per operator
   (`detail.fields`).
+- **Menu → Operation → Export the log** saves an ADIF, PDF or Cabrillo file.
+  `GET /api/v1/exports/adif` writes the whole log, one `operation`, or only
+  the operator's own QSOs (`mine=true`), every field as stored.
+  `GET /api/v1/exports/pdf` takes the same choices and writes a report
+  (`loglab_engine.report`): totals, charts and a map, then every QSO, with a
+  PDF writer of LabLog's own, so it adds no dependency.
+  `POST /api/v1/operations/{id}/cabrillo` writes a contest's Cabrillo 3.0
+  file and lists the QSOs that are incomplete or don't count, which are
+  `X-QSO` lines in it; `GET` on the same path says what to ask the entrant.
+  Each overlay's `cabrillo` part says what its columns and categories are
+  (Principle III).
 - **US and Canada call lists** fill in US and Canadian calls with no
   internet at all (Principles V and VI). The Engine keeps its own copy of the
   FCC's amateur license list (public domain) and ISED Canada's (Open

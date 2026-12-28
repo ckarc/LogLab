@@ -28,6 +28,7 @@
   <link rel="stylesheet" href="/static/lab-stock.css">
   <link rel="stylesheet" href="/static/lab-profiles.css">
   <link rel="stylesheet" href="/static/import.css">
+  <link rel="stylesheet" href="/static/export.css">
   <script src="/static/adif-fields.js" defer></script>
   <script src="/static/offline.js" defer></script>
   <script src="/static/app.js" defer></script>
@@ -55,6 +56,7 @@
   <script src="/static/licenses.js" defer></script>
   <script src="/static/parks.js" defer></script>
   <script src="/static/import.js" defer></script>
+  <script src="/static/export.js" defer></script>
 </head>
 <body>
   <header class="bar">
@@ -367,6 +369,7 @@
           <button type="button" id="op-new" class="link">Set up an operation</button>
           <button type="button" id="op-edit" class="link" hidden>Change or end this operation</button>
           <button type="button" id="import-open" class="link">Import an ADIF file</button>
+          <button type="button" id="export-open" class="link">Export the log (PDF, ADIF, Cabrillo)</button>
         </div>
         <details id="op-ended" hidden>
           <summary>Ended operations</summary>
@@ -476,6 +479,54 @@
       </div>
       <p id="import-result" class="notice" aria-live="polite"></p>
       <ul id="import-warnings" class="import-warnings"></ul>
+      <p class="error" role="alert"></p>
+    </form>
+  </dialog>
+
+  <dialog id="export-dialog" class="card qrz-dialog export-dialog" aria-labelledby="export-title">
+    <h2 id="export-title">Export</h2>
+    <form id="export-form" autocomplete="off">
+      <label>What to export <select name="what"></select></label>
+      <fieldset id="export-formats" class="export-formats">
+        <legend>File</legend>
+        <label class="inline" id="export-contest-row" hidden><input type="radio" name="format" value="cabrillo"> Cabrillo: the contest entry file</label>
+        <label class="inline"><input type="radio" name="format" value="adif" checked> ADIF: for other logging programs</label>
+        <label class="inline"><input type="radio" name="format" value="pdf"> PDF: a report to print or keep</label>
+      </fieldset>
+      <div id="export-plain">
+        <p class="hint" id="export-pdf-about" hidden>The PDF starts with the totals, charts and a map, then lists every QSO. Deleted QSOs are left out.</p>
+        <p class="hint" id="export-adif-about">An ADIF file (.adi) holds every field of every QSO, for another logging program or as your own copy. Deleted QSOs are left out.</p>
+        <label class="inline" id="export-mine-row" hidden><input type="checkbox" name="mine"> Only the QSOs I made</label>
+      </div>
+      <div id="export-cabrillo" hidden>
+        <div id="export-about"></div>
+        <div class="export-grid">
+          <label id="export-gota-row" hidden>Station <select name="gota"><option value=""></option><option value="gota"></option></select></label>
+          <label>Section, or DX <input name="location" required maxlength="8" autocapitalize="characters" spellcheck="false" placeholder="like KS"></label>
+          <label>Claimed score <input name="claimed_score" inputmode="numeric" pattern="[0-9]{1,12}" placeholder="optional, like 1312"></label>
+        </div>
+        <div id="export-categories" class="export-grid"></div>
+        <label class="inline" id="export-fill-row"><input type="checkbox" name="fill_reports"> I sent 59 or 599 on every QSO where no sent report is logged</label>
+        <div class="export-grid">
+          <label>Club <input name="club" maxlength="75" placeholder="optional"></label>
+          <label>Your name <input name="entrant" maxlength="75" placeholder="contact person"></label>
+          <label>Email <input name="email" type="email" maxlength="75" spellcheck="false"></label>
+        </div>
+        <details class="export-more">
+          <summary>Mailing address and comments</summary>
+          <label>Address <textarea name="address" rows="3" maxlength="280"></textarea></label>
+          <label>Comments for the contest <textarea name="comments" rows="3" maxlength="5000"></textarea></label>
+        </details>
+        <p class="hint">LabLog only makes the file; you send it in. <a id="export-submit" class="link" target="_blank" rel="noopener noreferrer">Where to send it</a></p>
+      </div>
+      <div class="actions">
+        <button type="submit">Download</button>
+        <button type="submit" id="export-check" class="secondary" hidden>Check only</button>
+        <button type="button" id="export-close" class="secondary">Close</button>
+      </div>
+      <p id="export-result" class="notice" aria-live="polite" hidden></p>
+      <ul id="export-problems" class="export-list"></ul>
+      <ul id="export-notes" class="export-list"></ul>
       <p class="error" role="alert"></p>
     </form>
   </dialog>

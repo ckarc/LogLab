@@ -141,6 +141,62 @@
       "sections"
     ]
   },
+  "cabrillo": {
+    "sent": [
+      {"fields": ["STX"], "label": "Serial number sent", "width": 4},
+      {"fields": ["STX_STRING"], "label": "Precedence, check and section sent", "width": 8}
+    ],
+    "received": [
+      {"fields": ["SRX"], "label": "Serial number", "width": 4},
+      {"fields": ["PRECEDENCE"], "label": "Precedence", "width": 1},
+      {"fields": ["CHECK"], "label": "Check", "width": 2},
+      {"fields": ["ARRL_SECT"], "label": "Section", "width": 3}
+    ],
+    "location": "section",
+    "categories": [
+      {
+        "key": "operator",
+        "label": "Operators",
+        "choices": [
+          {"value": "SINGLE-OP", "name": "Single operator"},
+          {"value": "MULTI-OP", "name": "Multioperator"},
+          {"value": "CHECKLOG", "name": "Check log: not competing"}
+        ]
+      },
+      {
+        "key": "transmitter",
+        "label": "Transmitters",
+        "choices": [{"value": "ONE", "name": "One"}],
+        "when": {"operator": ["MULTI-OP"]}
+      },
+      {
+        "key": "assisted",
+        "label": "Spotting assistance",
+        "choices": [
+          {"value": "NON-ASSISTED", "name": "None used"},
+          {"value": "ASSISTED", "name": "Used: Single Operator Unlimited, or any multioperator entry"}
+        ]
+      },
+      {"key": "band", "label": "Band", "choices": [{"value": "ALL", "name": "All bands"}]},
+      {
+        "key": "power",
+        "label": "Power",
+        "choices": [
+          {"value": "QRP", "name": "QRP: 5 watts or less"},
+          {"value": "LOW", "name": "Low: 100 watts or less"},
+          {"value": "HIGH", "name": "High: Over 100 watts"}
+        ]
+      },
+      {"key": "mode", "label": "Mode", "choices": [{"value": "SSB", "name": "Phone"}]},
+      {
+        "key": "station",
+        "label": "Station",
+        "choices": [{"value": "FIXED", "name": "An ordinary station"}, {"value": "SCHOOL", "name": "School Club"}]
+      }
+    ],
+    "submit": "https://contest-log-submission.arrl.org",
+    "notes": ["If you are entering the Limited Antennas overlay, pick it on ARRL's page when you send the log."]
+  },
   "entry": {
     "fields": [
       "CALL",

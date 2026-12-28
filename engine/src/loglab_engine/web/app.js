@@ -173,6 +173,18 @@
     return data;
   }
 
+  // A file the Engine writes (export.js): the whole answer, for its headers too.
+  async function file(path) {
+    let response;
+    try {
+      response = await fetch(`/api/v1${path}`, { headers: session ? { Authorization: `Bearer ${session.token}` } : {} });
+    } catch {
+      throw new ApiError(0, "The Engine cannot be reached.");
+    }
+    if (!response.ok) throw new ApiError(response.status, describe(await response.json().catch(() => null)) || response.statusText);
+    return response;
+  }
+
   // lookup.js (the QRZ.com lookup) reaches the Engine through the same API.
   // profile.js (the station profile) also shows callsigns and a QSO table.
   // overlay.js (operation overlays) also reads and changes the layout, reads
@@ -194,6 +206,7 @@
   let overlayDefault = null; // the operator's overlay's starting layout, if it has one
   window.LabLog = Object.freeze({
     api,
+    file,
     session: () => session,
     layout: () => layout,
     useLayout,
@@ -205,7 +218,8 @@
       column: logColumn,
       suggested: [...Object.keys(LOG_COLUMNS), ...SUGGESTED_FIELDS.map((f) => `field:${f}`)],
     }),
-    openQso: (id) => openDetail(id),
+    // ``ask`` names fields to show even if the QSO lacks them (export.js).
+    openQso: (id, ask) => openDetail(id, ask),
     // Who a call is (profile.js and lookup.js both ask): one question per call
     // for a minute, so the profile box and the form fill share one answer.
     lookup: (call) => lookupOnce(call),
@@ -2532,6 +2546,7 @@
 
   // The fields the operator always shows come first, in their order, empty or
   // not; then every other field the QSO has, so nothing it holds is hidden.
+  let asked = []; // fields to show for this QSO even if it lacks them
   function showFields(qso) {
     const typed = new Map(fieldBoxes()
       .filter((b) => current && current.id === qso.id)
@@ -2543,6 +2558,14 @@
       return fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }, { pinned: true });
     });
     const shown = new Set(pinned);
+    const lacking = asked.filter((name) => !shown.has(name) && !have.has(name));
+    if (lacking.length) {
+      const heading = document.createElement("h4");
+      heading.className = "field-group";
+      heading.textContent = "Missing";
+      const missing = lacking.map((name) => fieldBox({ name, value: typed.get(name) || "", type: null }));
+      boxes.unshift(heading, ...missing, Object.assign(document.createElement("h4"), { className: "field-group", textContent: "This QSO" }));
+    }
     const more = qso.fields.filter((f) => !shown.has(f.name.toUpperCase()));
     if (more.length) {
       const heading = document.createElement("h4");
@@ -2677,7 +2700,7 @@
     }
   }
 
-  async function openDetail(id) {
+  async function openDetail(id, ask = []) {
     let qso;
     let history;
     try {
@@ -2695,6 +2718,7 @@
       `by ${qso.operator} at ${qso.station}`;
     $("#edit-fields").replaceChildren();
     current = qso;
+    asked = ask;
     showFields(qso);
     $("#edit-note").value = "";
     setError("#edit", "");
