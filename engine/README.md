@@ -136,6 +136,21 @@ own reference is at `/api/docs`.
   /api/v1/events` passes that on, with the station's radio, as one JSON line
   per change; the page then reads the log again. A page that lost the Engine
   catches up when it is back.
+- Each browser keeps a copy of the log for when the Engine is out of reach
+  (`web/offline.js`): every operator's QSOs in the operation logged in, or,
+  with none, the latest 100 and every older QSO that is not in a QRZ.com
+  logbook or LoTW yet (practice QSOs, which never go there, aside; and if over
+  5,000 are waiting, only those made in the last 30 days). `GET /api/v1/log-copy` gives it, and after that
+  only what changed. Meanwhile the Log is shown and dupes are checked from
+  the copy, together with the QSOs waiting in the journal, and both say so.
+  The Engine's log stays the authority (Principle II): the copy is never
+  sent back. A copied QSO is let go of (another operation is picked, the
+  operator signs out, the QSO changed) only once `POST
+  /api/v1/log-copy/not-held` confirms that the database holds that exact
+  version; one it does not hold is kept, and the Log says how many there
+  are. The page itself also opens with the Engine out of reach
+  (`web/sw.js`), but browsers allow that only over HTTPS or at
+  `127.0.0.1`/`localhost`, not at a plain `http://` network address.
 - A QSO waiting in the journal is sent only by the operator who typed it, at
   the same station (Principle XXI).
 - The top bar holds only LabLog, who is signed in, and **Menu**. Menu opens
@@ -177,6 +192,17 @@ own reference is at `/api/docs`.
   QSO by QSO: **Fields** is the one place that sets them. A field left empty
   is not saved. The choice is saved with the layout, per operator
   (`detail.fields`).
+- **Menu → Operation → Export the log** saves an ADIF, PDF or Cabrillo file.
+  `GET /api/v1/exports/adif` writes the whole log, one `operation`, or only
+  the operator's own QSOs (`mine=true`), every field as stored.
+  `GET /api/v1/exports/pdf` takes the same choices and writes a report
+  (`loglab_engine.report`): totals, charts and a map, then every QSO, with a
+  PDF writer of LabLog's own, so it adds no dependency.
+  `POST /api/v1/operations/{id}/cabrillo` writes a contest's Cabrillo 3.0
+  file and lists the QSOs that are incomplete or don't count, which are
+  `X-QSO` lines in it; `GET` on the same path says what to ask the entrant.
+  Each overlay's `cabrillo` part says what its columns and categories are
+  (Principle III).
 - **US and Canada call lists** fill in US and Canadian calls with no
   internet at all (Principles V and VI). The Engine keeps its own copy of the
   FCC's amateur license list (public domain) and ISED Canada's (Open
@@ -296,7 +322,24 @@ own reference is at `/api/docs`.
   to replace a QSO, so QSOs QRZ.com got another way (from LoTW, say) are
   never changed or removed.
 - The server listens only on this computer by default. `--host` and `--port`
-  change that; there is no HTTPS yet, so do not open it to the internet.
+  change that. It is made for a local network; do not open it to the internet.
+- `--https-dir FOLDER` (or `$LABLOG_HTTPS_DIR`) makes it answer at `https://`
+  too, **at the same address and port**; `http://` keeps working, and Station
+  Agents go on using it. Browsers only let the page open while the Engine is
+  out of reach when it came from a trusted `https://` address (or
+  `127.0.0.1`). Public certificates need the internet every few weeks, so the
+  Engine makes an authority of its own, once, kept in that folder
+  (`authority.pem`, readable only by its user), and signs its own
+  certificates for whichever of its addresses a browser used (Principle V).
+  Each computer is told once to trust it: **Menu > Connections > Secure
+  address for this computer** has the certificate and the steps
+  (`GET /api/v1/secure-address` and `/secure-address/certificate`, no sign-in
+  needed). From then on the page at `http://` goes to `https://` by itself,
+  unless QSOs are still waiting in that page's journal. The authority is
+  limited, in the certificate itself, to private network addresses and local
+  names, so it can never vouch for a site on the internet. Keep the folder: a
+  new authority means setting up every computer again. If it can't be read,
+  the Engine says so and serves `http://` only.
 
 Migrations are numbered SQL files in `src/loglab_engine/store/migrations`.
 Each runs in its own transaction and is recorded with its SHA-256; if an

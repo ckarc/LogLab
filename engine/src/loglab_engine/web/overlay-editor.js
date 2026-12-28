@@ -645,6 +645,9 @@
         },
       });
       if (draft.objectives?.length) definition.objectives = draft.objectives; // kept as they are: the editor doesn't change them
+      // How its Cabrillo file is written goes with the exchange it was made for.
+      const boxes = (exchange) => JSON.stringify([exchange?.sent_fields, (exchange?.sent || []).map((p) => p.key), (exchange?.received || []).map((p) => p.field || p.box)]);
+      if (draft.cabrillo && boxes(draft.exchange) === boxes(definition.exchange)) definition.cabrillo = draft.cabrillo;
       if (draft.program) {
         definition.program = draft.program; // kept as it is: the editor doesn't change it
         delete definition.contest_id;

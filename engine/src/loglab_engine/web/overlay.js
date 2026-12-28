@@ -38,6 +38,7 @@
 
   // -- Loading -------------------------------------------------------------
 
+  // Resolves to whether they could be loaded.
   async function load() {
     try {
       [overlays, operations, everyOperation] = await Promise.all([
@@ -47,18 +48,59 @@
       ]);
     } catch (e) {
       $("#op-error").textContent = `Operations could not be loaded: ${e.message}`;
-      return;
+      return false;
     }
     $("#op-error").textContent = "";
     const chosen = LabLog.layout().operation;
     operation = chosen ? byId(operations, chosen.id) : null;
+    const next = (operation && byId(overlays, operation.overlay)) || everyday();
+    const from = arrangedFor(chosen) || next.id;
     if (chosen && !operation) {
-      // Ended or gone: back to everyday logging, and say so in the menu.
+      // Ended or gone: back to everyday logging, and say so in the menu. The
+      // page goes back to its everyday arrangement too, and the operation's is
+      // kept for the next one in the same overlay.
       $("#op-error").textContent = "The operation you were logging in has ended. You are logging under your own call.";
-      LabLog.useLayout({ operation: null });
+      LabLog.useLayout({ operation: null, ...rearranged(from, next) });
+    } else if (from !== next.id) {
+      LabLog.useLayout(rearranged(from, next)); // its operation was given another overlay since
     }
-    overlay = (operation && byId(overlays, operation.overlay)) || everyday();
+    overlay = next;
     show();
+    return true;
+  }
+
+  // The overlay the page is arranged for. A layout saved before it was noted
+  // there is arranged for the operation it was saved in; null when that
+  // operation is gone, so nobody can say.
+  function arrangedFor(chosen) {
+    const noted = LabLog.layout().overlay;
+    if (noted) return noted;
+    return chosen ? byId(everyOperation, chosen.id)?.overlay || null : EVERYDAY;
+  }
+
+  // Moving to another overlay keeps how the page was arranged in this one,
+  // and brings back how the operator last had it in the other. In one they
+  // have not used yet the page stays as it is, their most recent arrangement,
+  // with that overlay's own Log columns, so its exchange shows. An overlay's
+  // starting layout is for an operator who has never arranged the page.
+  function rearranged(from, next) {
+    const change = { overlay: next.id };
+    if (next.id === from) return change;
+    const now = LabLog.layout();
+    const kept = { ...now.by_overlay };
+    if (!now.starting) kept[from] = { modules: now.modules, tables: now.tables };
+    const back = kept[next.id];
+    delete kept[next.id];
+    change.by_overlay = kept;
+    if (back) {
+      Object.assign(change, { modules: back.modules, tables: { ...now.tables, ...back.tables }, starting: false });
+    } else if (now.starting) {
+      const start = next.layout ? arrangement(next) : { modules: [], tables: {} }; // none: the page's own
+      Object.assign(change, start, { starting: true });
+    } else if (next.layout) {
+      change.tables = { ...now.tables, ...arrangement(next).tables };
+    }
+    return change;
   }
 
   // -- The page in this overlay ---------------------------------------------
@@ -381,24 +423,12 @@
   // Zeros in callsigns are written slashed, as everywhere else on the page.
   const callText = (text) => text.replaceAll("0", "Ø");
 
-  // Moving to another overlay keeps how the page was arranged in this one,
-  // and brings back how it was arranged in the other (or its starting layout).
   function useOperation(next, gota) {
-    const now = LabLog.layout();
-    const from = overlay ? overlay.id : EVERYDAY;
     const nextOverlay = (next && byId(overlays, next.overlay)) || everyday();
-    const change = { operation: next ? { id: next.id, gota: Boolean(gota && next.gota_call) } : null };
-    if (nextOverlay.id !== from) {
-      const kept = { ...now.by_overlay, [from]: { modules: now.modules, tables: now.tables } };
-      const back = kept[nextOverlay.id] || (nextOverlay.layout ? arrangement(nextOverlay) : null);
-      delete kept[nextOverlay.id];
-      change.by_overlay = kept;
-      if (back) {
-        change.modules = back.modules;
-        change.tables = { ...now.tables, ...back.tables };
-      }
-    }
-    LabLog.useLayout(change);
+    LabLog.useLayout({
+      operation: next ? { id: next.id, gota: Boolean(gota && next.gota_call) } : null,
+      ...rearranged(overlay ? overlay.id : EVERYDAY, nextOverlay),
+    });
     operation = next;
     overlay = nextOverlay;
     show();
@@ -451,19 +481,24 @@
     return "";
   }
 
-  // Ended operations, to change or archive one. The Log follows the operation
+  // Ended operations, to export, change or archive one. The Log follows the operation
   // logged in, so they are reached from here.
   function renderEnded() {
-    const ended = everyOperation.filter((op) => op.ended && (op.archived_at || mayChange(op)));
+    const ended = everyOperation.filter((op) => op.ended);
     $("#op-ended").hidden = ended.length === 0;
     $("#op-ended-list").replaceChildren(...ended.map((op) => {
       const item = document.createElement("li");
-      item.append(op.name, " ");
+      const exporting = Object.assign(document.createElement("button"), {
+        type: "button", className: "link", textContent: "Export",
+      });
+      exporting.setAttribute("aria-label", `Export ${op.name}`);
+      exporting.addEventListener("click", () => document.dispatchEvent(new CustomEvent("loglab:export", { detail: op.id })));
+      item.append(op.name, " ", exporting, " ");
       if (op.archived_at) {
         item.append(Object.assign(document.createElement("span"), {
           className: "hint", textContent: `Archived ${utc(op.archived_at)} UTC: it and its QSOs can't be changed.`,
         }));
-      } else {
+      } else if (mayChange(op)) {
         const change = Object.assign(document.createElement("button"), {
           type: "button", className: "link", textContent: "Change or archive",
         });
@@ -502,9 +537,11 @@
   const dialog = $("#op-dialog");
   const setup = $("#op-form");
   let editing = null;
+  let onSaved = null; // told the new operation once it is saved (quickstart.js)
 
-  function openSetup(op) {
+  function openSetup(op, saved = null) {
     editing = op;
+    onSaved = saved;
     $("#op-title").textContent = op ? `Change ${op.name}${op.ended ? " (ended)" : ""}` : "Set up an operation";
     setup.querySelector(".error").textContent = "";
     const select = setup.overlay;
@@ -726,6 +763,7 @@
       if (!current) renderMenu(); // an ended one: whatever you log as stays
       else if (saved.ended) useOperation(null, false);
       else useOperation(byId(operations, saved.id), LabLog.layout().operation?.gota);
+      onSaved?.(saved);
     } catch (e) {
       error.textContent = e.message;
     }
@@ -825,6 +863,38 @@
     return `${day}T${time.slice(0, 2)}:${time.slice(2)}:00Z`;
   }
 
+  // What is wrong with the hours or the ticked bands and modes, or "" when
+  // nothing is. Quickstart asks before it goes on to its next step.
+  function setupProblem() {
+    try {
+      const starts = moment("starts", "start");
+      const ends = moment("ends", "end");
+      if (starts && ends && Date.parse(ends) <= Date.parse(starts)) return "The end must come after the start.";
+      if (ends && Date.parse(ends) < Date.now()) return "That end has already passed. Give a later one.";
+      const chosen = byId(overlays, setup.overlay.value);
+      pickedLimits("bands", chosen);
+      pickedLimits("modes", chosen);
+    } catch (e) {
+      return e.message;
+    }
+    return "";
+  }
+
+  // Quickstart (quickstart.js) walks an operator through these same lists and
+  // this same set-up form, so there is one way to join or start an operation.
+  window.LabLogOperations = Object.freeze({
+    load,
+    open: () => [...operations],
+    overlays: () => [...overlays],
+    current: () => operation,
+    use: (op, gota) => useOperation(op, gota),
+    setUp: (saved) => openSetup(null, saved),
+    setupProblem,
+    isAdmin,
+    hours: shortHours,
+    callText,
+  });
+
   // -- The dupe check --------------------------------------------------------
 
   function clearNote() {
@@ -858,27 +928,34 @@
     const body = { fields };
     const chosen = LabLog.layout().operation;
     if (operation && chosen) body.operation = { id: operation.id, gota: Boolean(chosen.gota) };
+    const Offline = window.LabLogOffline;
     let result;
+    let copied = false; // checked in this browser's copy of the log, with no Engine to ask (Principle V)
     try {
-      result = await LabLog.api("POST", `/overlays/${overlay.id}/check`, body);
-    } catch {
-      return clearNote(); // no Engine, no check: logging still works (Principle V)
+      if (!Offline.out()) result = await LabLog.api("POST", `/overlays/${overlay.id}/check`, body);
+    } catch (e) {
+      if (e.status !== 0) return clearNote();
+    }
+    if (!result) {
+      result = await Offline.check(overlay, operation, fields);
+      copied = true;
     }
     if (ask !== asked) return; // the operator has typed more since
     // Only what needs attention is shown: a dupe, a QSO that won't count, a
     // bad exchange, and which bands and modes a station was already worked on.
     const problems = result.problems.filter((p) => !/is missing\.$/.test(p.message)).map((p) => p.message);
     const call = callText(fields.find((f) => f.name === "CALL").value);
+    const where = copied ? " (From this browser's copy of the log: the Engine can't be reached.)" : "";
     if (result.status === "dupe") {
       const first = result.dupes[0];
       const when = first.qso_start ? ` at ${first.qso_start.slice(11, 16)} UTC` : "";
-      say(`DUPE: ${call} was already worked on ${result.band} ${result.mode_group}${when}, by ${first.operator}. You can still store it.`,
+      say(`DUPE: ${call} was already worked on ${result.band} ${result.mode_group}${when}, by ${first.operator}. You can still store it.${where}`,
         { warn: true, problems });
     } else if (result.status === "not_counted") {
       say(result.message, { warn: true, problems });
     } else if (result.status === "new" && result.worked.length) {
       const before = [...new Set(result.worked.filter((w) => w.band && w.mode_group).map((w) => `${w.band} ${w.mode_group}`))];
-      say(before.length ? `${call} was already worked on ${before.join(", ")}.` : "", { problems });
+      say(before.length ? `${call} was already worked on ${before.join(", ")}.${where}` : "", { problems });
     } else {
       say("", { problems });
     }
@@ -886,7 +963,10 @@
 
   // -- Wiring ----------------------------------------------------------------
 
-  document.addEventListener("loglab:layout-loaded", load);
+  document.addEventListener("loglab:layout-loaded", async (event) => {
+    const loaded = await load();
+    if (loaded && event.detail?.signedIn) document.dispatchEvent(new CustomEvent("loglab:signed-in"));
+  });
   document.addEventListener("loglab:overlays-changed", load); // the overlay editor saved one
   document.addEventListener("loglab:log-loaded", () => {
     showTally();

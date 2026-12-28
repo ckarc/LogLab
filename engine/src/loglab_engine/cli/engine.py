@@ -9,6 +9,10 @@ no internet connection (Principle V). While it runs, it keeps the US and
 Canadian license lists and the POTA park list current whenever there is
 internet (unless given ``--no-license-refresh``).
 
+``--https-dir FOLDER`` (or ``$LABLOG_HTTPS_DIR``) makes it answer at
+``https://`` too, at the same address and port, with certificates it makes
+itself and keeps in that folder.
+
 ``lablog-engine uplink`` says which internet link FieldLab's gateway is
 using, from the kiosk's word on its MQTT bus, and exits 0 only on the shop
 link, so a script on the kiosk can leave Starlink and the phone tether alone.
@@ -27,12 +31,13 @@ Exit codes: 0 stopped normally, 2 refused or failed to start; for ``uplink``,
 from __future__ import annotations
 
 import argparse
+import asyncio
 import sys
 import time
 from datetime import UTC, datetime
 from functools import partial
 from pathlib import Path
-from typing import TYPE_CHECKING, Final, TextIO
+from typing import TYPE_CHECKING, Final, Literal, TextIO
 
 import psycopg
 import uvicorn
@@ -44,8 +49,10 @@ from loglab_engine.cli.operator import RefusedError, check_schema
 from loglab_engine.environment import setting
 from loglab_engine.fieldlab import FACTS_TOPIC, FieldLabBus
 from loglab_engine.mqtt import MqttError, read_retained
+from loglab_engine.one_port import http_and_https
 from loglab_engine.reference.licenses import LicenseFileError
 from loglab_engine.reference.refresh import HttpDownloads, Refresher
+from loglab_engine.secure_address import SecureAddress, SecureAddressError
 from loglab_engine.store import connect, default_database
 from loglab_engine.store.licenses import COUNTRY, ImportResult, Kind, LicenseStore
 from loglab_engine.store.parks import ParkImport, ParkStore
@@ -105,6 +112,14 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="never download the FCC and ISED license lists or the POTA park list"
         " (load them with 'licenses import' and 'parks import')",
+    )
+    serve.add_argument(
+        "--https-dir",
+        type=Path,
+        default=setting("HTTPS_DIR"),
+        metavar="FOLDER",
+        help="answer at https:// too, on the same port, keeping the certificate computers"
+        " trust in FOLDER (default: $LABLOG_HTTPS_DIR, else http:// only)",
     )
     uplink = commands.add_parser(
         "uplink", help="which internet link FieldLab's gateway uses; exit 0 only on the shop link"
@@ -260,6 +275,17 @@ def _schema_ready(database: str, err: TextIO) -> bool:
     return True
 
 
+def _secure(folder: Path | None, err: TextIO) -> SecureAddress | None:
+    """What ``https://`` needs. Trouble with it never stops the log (Principle V)."""
+    if folder is None:
+        return None
+    try:
+        return SecureAddress(folder)
+    except SecureAddressError as error:
+        err.write(f"no https:// address: {error}\n")
+        return None
+
+
 def main(
     argv: Sequence[str] | None = None,
     out: TextIO = sys.stdout,
@@ -283,21 +309,27 @@ def main(
             return EXIT_REFUSED
         return EXIT_OK
     out.write(f"LabLog Engine {__version__}: http://{args.host}:{args.port}/\n")
+    secure = _secure(args.https_dir, err)
+    if secure is not None:
+        out.write(f"and https://{args.host}:{args.port}/, trusted by: {secure.fingerprint}\n")
     out.flush()
     if args.mqtt is None:
-        app = create_app(database)
+        app = create_app(database, secure=secure)
     else:
         # In FieldLab, the bus gives the GPS fix and the gateway's word on which link is in use.
         bus = FieldLabBus.at(*args.mqtt)
         bus.start()
         network = partial(gateway_or_address, bus.facts)
-        app = create_app(database, profile_network=network, fieldlab=bus)
+        app = create_app(database, profile_network=network, fieldlab=bus, secure=secure)
     app.state.log_watch.start()  # tells every screen when anyone changes the log
     app.state.logbook.start()  # sends QSOs to QRZ logbooks, when operators set that up
     app.state.profiles.start()  # re-checks kept QRZ.com profiles, off Starlink
     if not args.no_license_refresh:
         app.state.licenses.start()  # keeps the FCC and ISED lists current, when online
-    uvicorn.run(app, host=args.host, port=args.port, log_level="info")
+    http: type[asyncio.Protocol] | Literal["auto"] = "auto"
+    if secure is not None:
+        http = http_and_https(secure.context)
+    uvicorn.run(app, host=args.host, port=args.port, log_level="info", http=http)
     return EXIT_OK
 
 

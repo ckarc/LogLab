@@ -27,10 +27,19 @@ import asyncio
 import base64
 import binascii
 import hashlib
+import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+)
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from importlib.resources import files
@@ -64,7 +73,15 @@ from pydantic import (
 from starlette.concurrency import run_in_threadpool
 
 from loglab_engine import __version__
-from loglab_engine.adif import AdifDocument, AdifModelError, AdiParseError, Record, parse_adi
+from loglab_engine.adif import (
+    AdifDocument,
+    AdifModelError,
+    AdiParseError,
+    Record,
+    export_header,
+    parse_adi,
+    write_adi,
+)
 from loglab_engine.adif import Field as AdifField
 from loglab_engine.callbook import (
     Callbook,
@@ -80,12 +97,34 @@ from loglab_engine.callbook.profiles import NetworkSeen, ProfileRefresher, look_
 from loglab_engine.callbook.qrz import QrzReplyError, QrzUnreachableError
 from loglab_engine.callbook.qrz_logbook import QrzKeyError, QrzLogbookClient, http_post
 from loglab_engine.callbook.service import SOURCE as CALLBOOK_SOURCE
-from loglab_engine.contests import EVERYDAY, Earlier, Overlay, Worked, overlays, sent_problems
+from loglab_engine.contests import (
+    EVERYDAY,
+    Earlier,
+    Overlay,
+    Worked,
+    carried_exchange,
+    overlays,
+    sent_problems,
+)
 from loglab_engine.contests import check as contest_check
+from loglab_engine.contests.cabrillo import (
+    CabrilloError,
+    Entered,
+    LoggedQso,
+    layout_of,
+    write_cabrillo,
+)
+from loglab_engine.contests.cabrillo import Entry as CabrilloEntry
 from loglab_engine.contests.limits import band_of, mode_of, offered_bands, offered_modes
 from loglab_engine.contests.limits import outside as outside_limits
 from loglab_engine.contests.objectives import score as objective_score
-from loglab_engine.contests.overlay import Band, ModeName, StatId
+from loglab_engine.contests.overlay import (
+    Band,
+    Cabrillo,
+    CabrilloCategory,
+    ModeName,
+    StatId,
+)
 from loglab_engine.contests.stamp import OPERATION_FIELD, Station, stamp, stamp_fields
 from loglab_engine.contests.stats import Logged, operation_stats
 from loglab_engine.demo import NAME as DEMO_NAME
@@ -123,11 +162,22 @@ from loglab_engine.reference import (
 )
 from loglab_engine.reference import SOURCE as SECTIONS_SOURCE
 from loglab_engine.reference import Place as MapPlace
+from loglab_engine.reference.country import (
+    Basis,
+    CallPlace,
+    add_place,
+    country_file,
+    home_call,
+    place_of,
+)
+from loglab_engine.reference.from_call import FROM_CALL_FIELD, PLACE_FIELDS, settle_edit
 from loglab_engine.reference.licenses import FCC_CREDIT, ISED_CREDIT
 from loglab_engine.reference.parks import PARKS_CREDIT, Park
 from loglab_engine.reference.refresh import Downloads, HttpDownloads, Refresher
 from loglab_engine.reference.worked import tally_grids, tally_parks
+from loglab_engine.report import Goal, Goals, ReportQso, Subject, write_report
 from loglab_engine.rig import Radio, RigBoard, RigMode, RigState, adif_mode, band_for
+from loglab_engine.secure_address import SecureAddress
 from loglab_engine.serials import Event as SerialEvent
 from loglab_engine.serials import (
     Reservation,
@@ -140,6 +190,7 @@ from loglab_engine.store import (
     Actor,
     ArchivedError,
     DuplicateImportError,
+    HeldVersion,
     IdentityStore,
     LogStore,
     NotAuthorizedError,
@@ -199,6 +250,11 @@ MAX_VALUE: Final = 64 * 1024
 MAX_NAME: Final = 64
 MAX_NOTE: Final = 1000
 MAX_LIST: Final = 500
+# How many of the latest QSOs a client keeps when logging outside an operation.
+COPY_NEWEST: Final = 100
+# It also keeps every QSO not uploaded yet; past this many, only those made lately.
+COPY_MANY: Final = 5000
+COPY_RECENT: Final = timedelta(days=30)
 MAX_P12_BASE64: Final = 96 * 1024
 # An ADIF file the web client takes in, in base64: about 30 MB of ADIF, or
 # some 100,000 QSOs. Bigger logs go in with ``lablog-log import``.
@@ -778,6 +834,9 @@ class BandModeCountOut(BaseModel):
 class CountryOut(BaseModel):
     """A country the operator has worked, as their log names it.
 
+    ``worked_out`` of its ``qsos`` name it only because LabLog worked it out
+    from the call.
+
     ``dxcc`` is the DXCC entity number, ``null`` when the log names a country
     that is not on the DXCC list.
     """
@@ -785,6 +844,7 @@ class CountryOut(BaseModel):
     name: str
     dxcc: int | None
     qsos: int
+    worked_out: int
 
 
 class PersonalStatsOut(BaseModel):
@@ -792,8 +852,8 @@ class PersonalStatsOut(BaseModel):
 
     ``today``, ``week`` (from Monday) and ``year`` start at UTC midnight.
     States and countries are counted from each QSO's ``STATE``, ``DXCC`` and
-    ``COUNTRY`` as logged, never guessed from the call; ``no_country`` QSOs
-    name no country.
+    ``COUNTRY``; each country says how many of its QSOs had it worked out from
+    the call. ``no_country`` QSOs name no country.
     """
 
     operator: str
@@ -1087,6 +1147,8 @@ class QsoChange(_Strict):
     note: Note | None = None
 
 
+# The most QSOs one PDF report lists: about two thousand pages.
+MAX_REPORT: Final = 100_000
 MAX_PATHS: Final = 500  # the most QSOs the world map draws
 ModuleId = Literal[
     "entry",
@@ -1199,6 +1261,10 @@ class OverlayArrangement(_Strict):
     tables: dict[TableId, TableLayout] = Field(default_factory=dict)
 
 
+# How many overlays an operator's arrangements are kept for: all of LabLog's own
+# and a club's. The database's limit on a layout's size leaves room for them.
+MAX_ARRANGEMENTS: Final = 32
+
 # The most QSOs the Log may show before its bar; past that, lock it open.
 MAX_LOG_ROWS = 100
 
@@ -1217,7 +1283,10 @@ class Layout(_Strict):
     ``detail`` is ``None`` until the operator chooses, and the page's default is used.
     ``theme`` is light, dark, or ``auto`` to follow the computer's setting.
     ``operation`` is the operation the operator logs in, or ``None`` for
-    everyday logging under their own call. ``by_overlay`` keeps how they
+    everyday logging under their own call. ``overlay`` is the overlay
+    ``modules`` and ``tables`` are arranged for (``None`` in layouts saved
+    before it was noted), and ``starting`` is whether they are still a
+    starting layout the operator never arranged. ``by_overlay`` keeps how they
     arranged the page in each other overlay, to bring back when they return.
     ``world_qsos`` is how many of the latest QSOs the world map draws.
     ``map_tabs`` is the Map box's tab the operator picked in each overlay,
@@ -1237,6 +1306,8 @@ class Layout(_Strict):
     by themselves when the pointer rests in them (the others open from
     their bar). ``distance_unit`` is how the
     station profile gives the distance to a station, in miles or kilometres.
+    ``quickstart`` is whether Quickstart opens when the operator signs in while
+    logging everyday.
     """
 
     version: Literal[1] = 1
@@ -1246,9 +1317,11 @@ class Layout(_Strict):
     detail: DetailLayout | None = None
     theme: Literal["auto", "light", "dark"] = "auto"
     operation: OperationRef | None = None
-    by_overlay: Annotated[dict[OverlayId, OverlayArrangement], Field(max_length=8)] = Field(
-        default_factory=dict
-    )
+    overlay: OverlayId | None = None
+    starting: bool = False
+    by_overlay: Annotated[
+        dict[OverlayId, OverlayArrangement], Field(max_length=MAX_ARRANGEMENTS)
+    ] = Field(default_factory=dict)
     world_qsos: Annotated[int, Field(ge=1, le=MAX_PATHS)] = 50
     map_tabs: Annotated[dict[OverlayId, MapTab], Field(max_length=MAX_MAP_TABS)] = Field(
         default_factory=dict
@@ -1264,6 +1337,7 @@ class Layout(_Strict):
     stats_mine: bool = False
     log_rows: Annotated[int, Field(ge=1, le=MAX_LOG_ROWS)] = 10
     distance_unit: Literal["mi", "km"] = "mi"
+    quickstart: bool = True
 
     @model_validator(mode="after")
     def _each_module_once(self) -> Self:
@@ -1310,6 +1384,39 @@ class LookupOut(BaseModel):
     sources: list[str]
     license_class: str | None
     license_expires: date | None
+
+
+class CallPlaceOut(BaseModel):
+    """The country and zones a call is worked out to be in: never something it sent.
+
+    ``dxcc`` is ``null`` when the call doesn't say (an unknown prefix, or
+    ``/MM``), and a zone is when the call could be in more than one. ``basis``
+    says what it rests on: the call's ``prefix`` and number, the Country Files'
+    entry for this very call (``listed``), the ``state`` asked with, or the
+    state on the ``license``. ``source`` and ``released`` are the Country Files used.
+    """
+
+    call: str
+    dxcc: int | None
+    country: str | None
+    continent: str | None
+    cq_zone: int | None
+    itu_zone: int | None
+    basis: Basis | None
+    source: str
+    released: date
+
+
+class CallPlaceQuery(_Strict):
+    """Which call to place, and the state or province the QSO gives, if any."""
+
+    model_config = ConfigDict(extra="forbid", strict=False, frozen=True)
+
+    call: Annotated[
+        str,
+        StringConstraints(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+(/[A-Za-z0-9]+)*$"),
+    ]
+    state: Annotated[str, StringConstraints(max_length=32)] | None = None
 
 
 class BioOut(BaseModel):
@@ -1506,6 +1613,55 @@ class QsoOut(BaseModel):
     import_file: str | None
 
 
+class CopiedQsoOut(QsoOut):
+    """A QSO in a client's copy of the log; ``entry`` orders QSOs as they were entered.
+
+    ``settled``: it is in a QRZ.com logbook or in LoTW as it now stands, or is
+    a practice QSO, which never goes there.
+    """
+
+    entry: int
+    settled: bool
+
+
+class LogCopyOut(BaseModel):
+    """Part of the log for a client to keep, or what changed in it since last time.
+
+    ``count`` is how many QSOs the whole copy holds once these are merged in;
+    ``full`` says ``qsos`` is all of them. Ask next time with
+    ``changed_since=as_of``. When ``made_since`` is set, a QSO made before it
+    is kept only while it is among the latest 100. ``mark`` is ``LiveOut.log`` as this was read.
+    """
+
+    operation: uuid.UUID | None
+    full: bool
+    as_of: datetime
+    made_since: datetime | None
+    count: int
+    mark: str
+    qsos: list[CopiedQsoOut]
+
+
+class HeldQso(_Strict):
+    """One QSO version in a client's copy of the log."""
+
+    id: Annotated[uuid.UUID, Field(strict=False)]
+    version: Annotated[int, Field(ge=1, le=2**31 - 1)]
+    changed_at: Annotated[AwareDatetime, Field(strict=False)]
+
+
+class HeldQsos(_Strict):
+    """The QSOs a client would like to let go of."""
+
+    held: Annotated[list[HeldQso], Field(min_length=1, max_length=MAX_LIST)]
+
+
+class NotHeldOut(BaseModel):
+    """Which of those the log does not hold, exactly as the client has them."""
+
+    missing: list[uuid.UUID]
+
+
 class QsoWritten(BaseModel):
     """The QSO as it stands after a change, which is now logged (Principle XV)."""
 
@@ -1546,10 +1702,14 @@ class SectionsOut(BaseModel):
 
 
 class ZoneOut(BaseModel):
-    """One CQ or ITU zone, and how many QSOs in the log are with it."""
+    """One CQ or ITU zone, and how many QSOs in the log are with it.
+
+    ``worked_out`` of them have it only because LabLog worked it out from the call.
+    """
 
     zone: int
     qsos: int
+    worked_out: int
 
 
 class ZonesOut(BaseModel):
@@ -1698,6 +1858,26 @@ class ProblemOut(BaseModel):
     message: str
 
 
+class CarriedOut(BaseModel):
+    """A value a station probably sends again, and the earlier QSO it was logged in.
+
+    It was not received in the QSO being made (``source`` says how far away it
+    comes from: this ``operation``, the same ``contest`` before, or an
+    ``other_contest``), so a client shows it as not yet heard. ``box`` is the
+    New QSO box it goes in and ``field`` the ADIF field.
+    """
+
+    box: str
+    field: str
+    label: str
+    value: str
+    source: Literal["operation", "contest", "other_contest"]
+    qso_id: uuid.UUID
+    qso_start: datetime | None
+    band: str | None
+    contest_id: str
+
+
 class ContestCheckOut(BaseModel):
     """Whether a QSO is a dupe in the overlay, and whether it counts at all.
 
@@ -1765,6 +1945,14 @@ class StationHereOut(BaseModel):
     """The station whose Agent runs on the asking computer, if one is known."""
 
     station: str | None
+
+
+class SecureAddressOut(BaseModel):
+    """Whether this Engine also answers at ``https://``, and what a computer must trust for it."""
+
+    available: bool
+    name: str | None = None
+    fingerprint: str | None = None
 
 
 class StatusOut(BaseModel):
@@ -1860,6 +2048,89 @@ class AdifImportOut(BaseModel):
     no_time: int
     already_imported: int | None
     warnings: list[str]
+
+
+class ExportQuery(_Strict):
+    """Which QSOs an exported file holds: an ``operation``'s, your own (``mine``), or all."""
+
+    model_config = ConfigDict(extra="forbid", strict=False, frozen=True)
+
+    operation: uuid.UUID | None = None
+    mine: bool = False
+
+
+_HeaderText = Annotated[str, StringConstraints(max_length=75, pattern=_PLAIN)]
+
+
+class CabrilloIn(_Strict):
+    """What the entrant says about a contest entry: the header lines the log can't fill in.
+
+    ``gota`` writes the GOTA station's file instead of the operation's own.
+    ``fill_reports`` puts 59 or 599 where a QSO has no sent signal report.
+    """
+
+    gota: bool = False
+    location: Annotated[str, StringConstraints(max_length=8, pattern=r"^[A-Za-z]*$")] | None = None
+    categories: Annotated[
+        dict[
+            Annotated[str, StringConstraints(pattern=r"^[a-z]{1,32}$")],
+            Annotated[str, StringConstraints(max_length=32, pattern=r"^[A-Z0-9.-]*$")],
+        ],
+        Field(max_length=9),
+    ] = Field(default_factory=dict)
+    claimed_score: Annotated[int, Field(ge=0, le=10**12)] | None = None
+    club: _HeaderText = ""
+    name: _HeaderText = ""
+    email: Annotated[str, StringConstraints(max_length=75, pattern=r"^([^\s@]+@[^\s@]+)?$")] = ""
+    address: Annotated[
+        list[Annotated[str, StringConstraints(max_length=45, pattern=_PLAIN)]], Field(max_length=6)
+    ] = Field(default_factory=list)
+    comments: Annotated[str, StringConstraints(max_length=5000)] = ""
+    fill_reports: bool = False
+
+
+class CabrilloFormOut(BaseModel):
+    """What to ask before writing an operation's Cabrillo file.
+
+    ``location`` is known when the sent exchange has it; ``claimed_score``
+    when LabLog works out the contest's whole score.
+    """
+
+    operation: uuid.UUID
+    contest: str
+    station_call: str
+    gota_call: str | None
+    location: str | None
+    claimed_score: int | None
+    categories: list[CabrilloCategory]
+    sends_report: bool
+    submit: str | None
+    notes: list[str]
+
+
+class CabrilloProblemOut(BaseModel):
+    """A QSO to look at before sending the file in; ``left_out`` when the sponsor will skip it.
+
+    ``fields`` are the ADIF fields it lacks.
+    """
+
+    qso_id: uuid.UUID
+    call: str
+    qso_start: datetime | None
+    message: str
+    left_out: bool
+    fields: list[str]
+
+
+class CabrilloOut(BaseModel):
+    """A Cabrillo file, and what to know before sending it in."""
+
+    file_name: str
+    text: str
+    qsos: int
+    left_out: int
+    problems: list[CabrilloProblemOut]
+    notes: list[str]
 
 
 class AgentQsoIn(_Strict):
@@ -2166,6 +2437,32 @@ def station_here(request: Request) -> StationHereOut:
     return StationHereOut(station=_station_here(request))
 
 
+@api.get("/secure-address")
+def secure_address(request: Request) -> SecureAddressOut:
+    """Whether LabLog also answers at ``https://``, at this same address and port.
+
+    No sign-in needed, like the certificate itself: a computer is set up to
+    reach the Engine this way before anyone signs in there (Principle XXI).
+    """
+    secure: SecureAddress | None = request.app.state.secure
+    if secure is None:
+        return SecureAddressOut(available=False)
+    return SecureAddressOut(available=True, name=secure.name, fingerprint=secure.fingerprint)
+
+
+@api.get("/secure-address/certificate", response_class=Response)
+def secure_address_certificate(request: Request) -> Response:
+    """The certificate a computer trusts to open LabLog at ``https://``. It holds no secret."""
+    secure: SecureAddress | None = request.app.state.secure
+    if secure is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This Engine has no https:// address.")
+    return Response(
+        secure.authority,
+        media_type="application/x-x509-ca-cert",
+        headers={"Content-Disposition": 'attachment; filename="LabLog.crt"'},
+    )
+
+
 @api.post("/sessions", status_code=status.HTTP_201_CREATED)
 def sign_in(body: SignIn, conn: Conn, request: Request) -> SessionOut:
     """Sign in at a station. Send the token as ``Authorization: Bearer`` from then on.
@@ -2271,6 +2568,60 @@ def list_qsos(
     return [_qso_out(v) for v in found]
 
 
+@api.get("/log-copy")
+def get_log_copy(
+    who: Signed,
+    conn: Conn,
+    watch: Watch,
+    operation: uuid.UUID | None = None,
+    changed_since: AwareDatetime | None = None,
+) -> LogCopyOut:
+    """The part of the log a client keeps, to show and check dupes from with no Engine.
+
+    With ``operation``, every QSO in it, by every operator. With none, the
+    latest 100 in the whole log, and every older one that is not in a QRZ.com
+    logbook or LoTW yet; if that is over 5,000, only the older ones made in
+    the last 30 days. With ``changed_since``, only those changed after it,
+    deleted ones included; with no operation, the client then leaves out the
+    ones no longer among the latest 100 that are ``settled`` or were made
+    before ``made_since``. The Engine's log
+    stays the authority (Principle II): the copy only stands in for it.
+    """
+    _require(conn, who, Permission.VIEW)
+    mark = watch.mark()  # before the log is read
+    store = LogStore(conn)
+    if operation is None:
+        copy = store.copy_everyday(COPY_NEWEST, changed_since, many=COPY_MANY, recent=COPY_RECENT)
+    else:
+        copy = store.copy_operation(operation, changed_since)
+    return LogCopyOut(
+        operation=operation,
+        full=changed_since is None,
+        as_of=copy.as_of,
+        made_since=copy.made_since,
+        count=copy.count,
+        mark=mark,
+        qsos=[
+            CopiedQsoOut(entry=q.entry, settled=q.settled, **_qso_out(q.version).model_dump())
+            for q in copy.qsos
+        ],
+    )
+
+
+@api.post("/log-copy/not-held")
+def list_not_held(body: HeldQsos, who: Signed, conn: Conn) -> NotHeldOut:
+    """Which of a client's copied QSOs this log does not hold. Changes nothing.
+
+    A client lets go of a copied QSO only once this says the database holds
+    that exact version, current or in the QSO's history.
+    """
+    _require(conn, who, Permission.VIEW)
+    missing = LogStore(conn).not_held(
+        [HeldVersion(h.id, h.version, h.changed_at) for h in body.held]
+    )
+    return NotHeldOut(missing=sorted(missing))
+
+
 @api.get("/sections")
 def list_sections(
     who: Signed,
@@ -2315,11 +2666,15 @@ def list_zones(
     ``operation``, only the QSOs logged in that operation do.
     """
     _require(conn, who, Permission.VIEW)
-    tally = tally_zones(kind, LogStore(conn).field_counts(ZONE_FIELDS[kind], operation))
+    names = (ZONE_FIELDS[kind], FROM_CALL_FIELD)
+    tally = tally_zones(kind, LogStore(conn).fields_counts(names, operation))
     return ZonesOut(
         kind=kind,
         field=ZONE_FIELDS[kind],
-        zones=[ZoneOut(zone=z, qsos=tally.worked.get(z, 0)) for z in range(1, ZONES[kind] + 1)],
+        zones=[
+            ZoneOut(zone=z, qsos=tally.worked.get(z, 0), worked_out=tally.worked_out.get(z, 0))
+            for z in range(1, ZONES[kind] + 1)
+        ],
         worked=len(tally.worked),
         unrecognized=[ValueCount(value=v, qsos=n) for v, n in sorted(tally.unrecognized.items())],
         without_zone=tally.without_zone,
@@ -2526,6 +2881,32 @@ def _station(
     call = op.gota_call if ref.gota and op.gota_call else op.station_call
     station = Station(station_call=call, operator=who.operator, sent=op.sent, operation=str(op.id))
     return found, station, op
+
+
+def _where(conn: Conn, call: str, state: str | None) -> CallPlace | None:
+    """Where ``call`` is, by the Country Files and the license lists kept here."""
+    if place_of(call) is None:
+        return None  # not a call, or in no country
+    held = LicenseStore(conn).find(home_call(call))
+    return place_of(call, state=state, license_state=None if held is None else held.state)
+
+
+def _with_place(conn: Conn, record: Record, received: Collection[str] = ()) -> Record:
+    """``record`` with the country and zones worked out from its call, marked as such.
+
+    ``received`` are the fields the contest's exchange receives: they hold
+    what was heard, or nothing (Principle XX).
+    """
+    fields = _fields_of(record)
+    place = _where(conn, fields.get("CALL", ""), fields.get("STATE"))
+    return add_place(record, place, received=received)
+
+
+def _received(found: Overlay) -> frozenset[str]:
+    """The ADIF fields that hold what ``found``'s exchange receives."""
+    parts = found.exchange.received if found.exchange is not None else ()
+    kinds = (part.either or (part,) for part in parts)
+    return frozenset(kind.field for each in kinds for kind in each if kind.field is not None)
 
 
 def _off_limits(op: Operation, found: Overlay, fields: Mapping[str, str]) -> str | None:
@@ -2949,7 +3330,10 @@ def personal_stats_out(who: Signed, conn: Conn) -> PersonalStatsOut:
         states=list(stats.states),
         states_needed=list(stats.states_needed),
         states_total=stats.states_total,
-        countries=[CountryOut(name=c.name, dxcc=c.dxcc, qsos=c.qsos) for c in stats.countries],
+        countries=[
+            CountryOut(name=c.name, dxcc=c.dxcc, qsos=c.qsos, worked_out=c.worked_out)
+            for c in stats.countries
+        ],
         no_country=stats.no_country,
     )
 
@@ -3731,11 +4115,14 @@ def agent_log_qso(
         )
     record = parsed.document.records[0]
     ref = _chosen_operation(conn, who)
+    received: frozenset[str] = frozenset()
     if ref is not None:
         made = _made({f.name.upper(): f.value for f in reversed(record.fields)})
         found, station_fields, op = _station(conn, who, ref, made)
         _require_limits(op, found, record)
         record = stamp(record, found, station_fields)
+        received = _received(found)
+    record = _with_place(conn, record, received)
     store = LogStore(conn)
     match = store.already_logged([record])[0]
     if match is not None and match.qso_id != body.id:
@@ -4184,6 +4571,48 @@ def _worked_out(worked: Iterable[Worked]) -> list[WorkedOut]:
     ]
 
 
+@api.get("/overlays/{overlay_id}/carried")
+def carried(
+    overlay_id: str,
+    who: Signed,
+    conn: Conn,
+    call: Annotated[str, Query(min_length=1, max_length=20)],
+    operation: Annotated[uuid.UUID | None, Query()] = None,
+) -> list[CarriedOut]:
+    """What ``call`` sent in earlier contest QSOs that it probably sends again.
+
+    Serial numbers and signal reports are never carried over. Any operator's
+    QSOs count: the log is the whole station's.
+    """
+    _require(conn, who, Permission.VIEW)
+    found = _overlay(conn, overlay_id)
+    if found.contest_id is None or found.exchange is None:
+        return []
+    earlier = [
+        Earlier(
+            qso_id=v.qso_id,
+            fields=_fields_of(v.record),
+            qso_start=v.qso_start,
+            operator=v.operator,
+        )
+        for v in LogStore(conn).contests_with(call, operation=operation)
+    ]
+    return [
+        CarriedOut(
+            box=c.box,
+            field=c.field,
+            label=c.label,
+            value=c.value,
+            source=c.source,
+            qso_id=c.earlier.qso_id,
+            qso_start=c.earlier.qso_start,
+            band=c.earlier.fields.get("BAND", "").strip().lower() or None,
+            contest_id=c.earlier.fields.get("CONTEST_ID", "").strip(),
+        )
+        for c in carried_exchange(found, earlier, operation)
+    ]
+
+
 @api.post("/overlays/{overlay_id}/check")
 def check_qso(overlay_id: str, body: ContestCheckIn, who: Signed, conn: Conn) -> ContestCheckOut:
     """Check a QSO for dupes and its exchange under a contest overlay's rules.
@@ -4296,11 +4725,16 @@ def create_qso(
 
     Sending a QSO again with the same ID and fields returns it as it stands
     (200, ``created`` false) instead of logging it twice.
+
+    The country (``COUNTRY``, ``DXCC``) and zones (``CQZ``, ``ITUZ``) it doesn't
+    give are worked out from its call and named in ``APP_LOGLAB_FROM_CALL``,
+    except those the contest's exchange receives.
     """
     _require(conn, who, Permission.LOG)
     store = LogStore(conn)
     record = _record(body.fields)
     held: tuple[uuid.UUID, Reservation] | None = None
+    received: frozenset[str] = frozenset()
     if body.operation is not None:
         made = _made({f.name.upper(): f.value for f in reversed(record.fields)})
         found, station, op = _station(conn, who, body.operation, made)
@@ -4310,11 +4744,13 @@ def create_qso(
             station = replace(station, serial=reservation.number)
             held = (op.id, reservation)
         record = stamp(record, found, station)
+        received = _received(found)
     elif body.serial is not None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "a serial number goes only with a QSO logged in an operation",
         )
+    record = _with_place(conn, record, received)
     # The QSO and its serial number are kept together or not at all (Principle XIV).
     with conn.transaction():
         if body.id is None:
@@ -4643,6 +5079,249 @@ def import_adif(
     return out
 
 
+# -- Exporting ----------------------------------------------------------------
+
+
+def _file_name(text: str, ending: str) -> str:
+    """A plain file name made from ``text``."""
+    return (re.sub(r"[^A-Za-z0-9]+", "-", text).strip("-") or "log") + ending
+
+
+@api.get(
+    "/exports/adif",
+    response_class=Response,
+    responses={200: {"content": {"text/plain": {}}}},
+)
+def export_adif(who: Signed, conn: Conn, query: Annotated[ExportQuery, Query()]) -> Response:
+    """The log, one operation, or the operator's own QSOs as an ADIF (.adi) file.
+
+    Every field of every QSO is written as the log holds it (Principle IV);
+    deleted QSOs are left out.
+    """
+    _require(conn, who, Permission.VIEW)
+    now = datetime.now(UTC)
+    what, name = "the whole log", "LabLog"
+    if query.operation is not None:
+        op = OperationStore(conn).get(query.operation)
+        what, name = op.name, f"{op.station_call} {op.name}"
+    if query.mine:
+        what, name = f"{who.operator}'s QSOs in {what}", f"{name} {who.operator}"
+    document = LogStore(conn).export_log(
+        export_header(what, now),
+        QsoFilter(operation=query.operation, operator=who.operator if query.mine else None),
+    )
+    file_name = _file_name(f"{name} {now:%Y%m%d}", ".adi")
+    return Response(
+        write_adi(document),
+        media_type="text/plain; charset=utf-8",
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "X-LabLog-QSOs": str(len(document.records)),
+        },
+    )
+
+
+def _sent_facts(op: Operation, found: Overlay | None) -> list[str]:
+    """What an operation's report says under its title."""
+    facts: list[str] = []
+    if found is not None and found.name.casefold() not in op.name.casefold():
+        facts.append(found.name)
+    keys = [p.key for p in found.exchange.sent] if found is not None and found.exchange else []
+    sent = " ".join(op.sent[k] for k in keys if op.sent.get(k))
+    if sent:
+        facts.append(f"Exchange sent: {sent}")
+    if op.gota_call:
+        facts.append(f"GOTA station: {op.gota_call}")
+    return facts
+
+
+@api.get(
+    "/exports/pdf",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def export_pdf(who: Signed, conn: Conn, query: Annotated[ExportQuery, Query()]) -> Response:
+    """An operation, the operator's own QSOs, or the whole log as a report to print or keep.
+
+    It has the totals, charts and a map, then every QSO. Deleted QSOs are left
+    out. What counts and what is a dupe is as the operation's stats have it;
+    outside an operation every QSO counts. With ``mine`` in an operation the
+    team's QSOs still decide what is a dupe, and there is no score.
+    """
+    _require(conn, who, Permission.VIEW)
+    now = datetime.now(UTC)
+    only = who.operator if query.mine else None
+    log = LogStore(conn)
+    op = found = None
+    if query.operation is not None:
+        op = OperationStore(conn).get(query.operation)
+        found = _find(conn, op.overlay, include_retired=True)
+        versions = log.operation_qsos(op.id)
+    else:
+        versions = log.find(QsoFilter(operator=only), limit=MAX_REPORT, sort="qso_start")
+        if len(versions) == MAX_REPORT:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"the log is too long for one PDF ({MAX_REPORT:,} QSOs or more);"
+                " export an operation, or use ADIF",
+            )
+    qsos = [
+        ReportQso(
+            _fields_of(v.record),
+            v.qso_start,
+            v.operator,
+            station=record_place(v.record, mine=True),
+            other=record_place(v.record),
+        )
+        for v in versions
+    ]
+    stats = operation_stats(
+        found,
+        [Logged(q.fields, q.qso_start, q.operator) for q in qsos],
+        starts_at=op.starts_at if op is not None else None,
+        ends_at=op.ends_at if op is not None else None,
+        now=now,
+        bands=op.bands if op is not None else None,
+        modes=op.modes if op is not None else None,
+        only=only,
+    )
+    if only is not None:
+        qsos = [q for q in qsos if q.made_by == only.strip().upper()]
+    if op is None:
+        subject = Subject(
+            title=f"{only}'s QSOs" if only is not None else "The whole log",
+            call=only or "",
+        )
+    else:
+        facts = _sent_facts(op, found)
+        goals = None
+        if only is not None:
+            facts.insert(0, f"Only the QSOs {only} made")
+        elif found is not None and found.objectives:
+            score = _objectives_out(conn, who, op)
+            goals = Goals(
+                points=score.points,
+                multiplier=score.om + 1,
+                score=score.score,
+                all=tuple(Goal(o.name, o.multiplier, o.earned) for o in score.objectives),
+            )
+        subject = Subject(
+            title=op.name,
+            call=op.station_call,
+            facts=tuple(facts),
+            overlay=found,
+            starts_at=op.starts_at,
+            ends_at=op.ends_at,
+            practice=op.practice,
+            station_call=op.station_call,
+            goals=goals,
+        )
+    name = " ".join(filter(None, (subject.call, subject.title, only if op else None)))
+    file_name = _file_name(f"{name} {now:%Y%m%d}", ".pdf")
+    return Response(
+        write_report(subject, qsos, stats, now),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "X-LabLog-QSOs": str(len(qsos)),
+        },
+    )
+
+
+def _contest_of(conn: Conn, op: Operation) -> tuple[Overlay, Cabrillo]:
+    """The contest an operation is, and how its Cabrillo file is written."""
+    found = _find(conn, op.overlay, include_retired=True)
+    layout = layout_of(found) if found is not None else None
+    if found is None or layout is None:
+        raise HTTPException(
+            status.HTTP_409_CONFLICT,
+            f"{op.name} is not a contest, so it has no Cabrillo file; export it as ADIF",
+        )
+    return found, layout
+
+
+@api.get("/operations/{operation_id}/cabrillo")
+def cabrillo_form(operation_id: uuid.UUID, who: Signed, conn: Conn) -> CabrilloFormOut:
+    """What the entrant is asked before an operation's Cabrillo file is written."""
+    _require(conn, who, Permission.VIEW)
+    op = OperationStore(conn).get(operation_id)
+    found, layout = _contest_of(conn, op)
+    return CabrilloFormOut(
+        operation=op.id,
+        contest=found.contest_id or "",
+        station_call=op.station_call,
+        gota_call=op.gota_call,
+        location=op.sent.get(layout.location) if layout.location is not None else None,
+        claimed_score=_objectives_out(conn, who, op).score if found.objectives else None,
+        categories=list(layout.categories),
+        sends_report=any("RST_SENT" in c.fields for c in layout.sent),
+        submit=layout.submit,
+        notes=list(layout.notes),
+    )
+
+
+@api.post("/operations/{operation_id}/cabrillo")
+def write_cabrillo_file(
+    operation_id: uuid.UUID, body: CabrilloIn, who: Signed, conn: Conn
+) -> CabrilloOut:
+    """An operation's log as a Cabrillo file, to send to the contest's sponsor.
+
+    Nothing is sent anywhere, and nothing in the log changes. A QSO that
+    can't be entered as it stands is an ``X-QSO`` line, and is listed in
+    ``problems`` with why.
+    """
+    _require(conn, who, Permission.VIEW)
+    op = OperationStore(conn).get(operation_id)
+    found, _ = _contest_of(conn, op)
+    if body.gota and op.gota_call is None:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_CONTENT, f"the operation {op.name} has no GOTA call"
+        )
+    call = op.gota_call if body.gota and op.gota_call else op.station_call
+    try:
+        made = write_cabrillo(
+            found,
+            Entered(op.sent, op.starts_at, op.ends_at, op.bands, op.modes, op.practice),
+            [
+                LoggedQso(v.qso_id, _fields_of(v.record), v.qso_start, v.operator)
+                for v in LogStore(conn).operation_qsos(op.id)
+            ],
+            CabrilloEntry(
+                call=call,
+                location=body.location,
+                categories=body.categories,
+                claimed_score=body.claimed_score,
+                club=body.club,
+                name=body.name,
+                email=body.email,
+                address=tuple(body.address),
+                comments=body.comments,
+                fill_reports=body.fill_reports,
+            ),
+        )
+    except CabrilloError as error:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_CONTENT, str(error)) from error
+    return CabrilloOut(
+        # Winter Field Day takes only a file named after the callsign.
+        file_name=_file_name(call, ".log"),
+        text=made.text,
+        qsos=made.qsos,
+        left_out=made.left_out,
+        problems=[
+            CabrilloProblemOut(
+                qso_id=p.qso_id,
+                call=p.call,
+                qso_start=p.qso_start,
+                message=p.message,
+                left_out=p.left_out,
+                fields=list(p.fields),
+            )
+            for p in made.problems
+        ],
+        notes=list(made.notes),
+    )
+
+
 @api.put("/qsos/{qso_id}")
 def edit_qso(qso_id: uuid.UUID, body: QsoEdit, who: Signed, conn: Conn, sync: Sync) -> QsoWritten:
     """Replace a QSO's fields as a new version; refused if it changed since ``base_version``.
@@ -4650,10 +5329,16 @@ def edit_qso(qso_id: uuid.UUID, body: QsoEdit, who: Signed, conn: Conn, sync: Sy
     A QSO in an operation can't be moved onto a band or mode the operation
     does not take. One already on such a band or mode, logged before the
     operation's bands and modes were narrowed, can still be edited otherwise.
+
+    With a new call or state, the country and zones LabLog had worked out from
+    the call are worked out again; one the operator changes is theirs.
     """
     _require(conn, who, Permission.LOG)
     record = _record(body.fields)
     _edit_within_limits(conn, qso_id, record)
+    record, again = settle_edit(LogStore(conn).current(qso_id).record, record)
+    if again:
+        record = _with_place(conn, record, set(PLACE_FIELDS) - again)
     version = LogStore(conn).edit_qso(
         qso_id,
         record,
@@ -4752,6 +5437,30 @@ def lookup(
     """
     _require(conn, who, Permission.VIEW)
     return _lookup_out(books.lookup(who, query.call.upper(), refresh=query.refresh))
+
+
+@api.get("/place")
+def place(who: Signed, conn: Conn, query: Annotated[CallPlaceQuery, Query()]) -> CallPlaceOut:
+    """The country, CQ zone and ITU zone a call is in, worked out from the call.
+
+    It works with no internet. It is an inference: a client shows it as one,
+    and never as something the station sent (Principle XX).
+    """
+    _require(conn, who, Permission.VIEW)
+    call = query.call.upper()
+    found = _where(conn, call, query.state)
+    table = country_file()
+    return CallPlaceOut(
+        call=call,
+        dxcc=None if found is None else found.dxcc,
+        country=None if found is None else found.country,
+        continent=None if found is None else found.continent,
+        cq_zone=None if found is None else found.cq_zone,
+        itu_zone=None if found is None else found.itu_zone,
+        basis=None if found is None else found.basis,
+        source=table.source,
+        released=date.fromisoformat(table.released),
+    )
 
 
 def _bio_out(result: BioResult) -> BioOut:
@@ -5371,6 +6080,7 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     license_downloads: Downloads | None = None,
     profile_network: Callable[[], NetworkSeen] = look_at_network,
     fieldlab: FieldLabBus | None = None,
+    secure: SecureAddress | None = None,
 ) -> FastAPI:
     """The Engine's API and web client, using the PostgreSQL database ``database``.
 
@@ -5381,7 +6091,8 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     tells which network its internet comes through; tests give them stand-ins.
     ``fieldlab`` is FieldLab's MQTT bus, when the Engine runs there: its GPS
     fix is the station's home, and its gateway holds large downloads on a
-    metered link.
+    metered link. ``secure`` is what computers must trust for ``https://``,
+    when the Engine answers there too.
     The QRZ logbook sender runs in the background once
     ``app.state.logbook.start()`` is called, the license lists are kept current
     once ``app.state.licenses.start()`` is, and kept QRZ.com profiles are
@@ -5402,6 +6113,7 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     app.state.profiles = ProfileRefresher(database, app.state.qrz, profile_network)
     app.state.lotw = LotwLink(LotwClient(lotw_transport))
     app.state.fieldlab = fieldlab
+    app.state.secure = secure
     app.state.licenses = Refresher(
         database,
         license_downloads or HttpDownloads(f"LabLog/{__version__} ({SOURCE})"),
@@ -5424,6 +6136,11 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     @app.get("/", include_in_schema=False)
     def index() -> FileResponse:
         return FileResponse(str(web / "index.html"), media_type="text/html")
+
+    @app.get("/sw.js", include_in_schema=False)
+    def service_worker() -> FileResponse:
+        """The page's service worker, which must come from the top to serve every page."""
+        return FileResponse(str(web / "sw.js"), media_type="text/javascript")
 
     app.mount("/static", StaticFiles(directory=str(web)), name="static")
     return app

@@ -18,7 +18,7 @@ from __future__ import annotations
 import re
 import uuid
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Final, cast
 
@@ -27,6 +27,7 @@ from psycopg import errors
 from psycopg.types.json import Jsonb
 
 from loglab_engine.adif import AdifDocument, AdifModelError, Field, Header, Record
+from loglab_engine.reference.from_call import without_worked_out
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -38,6 +39,8 @@ _STATION: Final = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _HEX_PREFIX: Final = re.compile(r"^[0-9a-f-]{8,36}$")
 _MAX_CALLSIGN: Final = 20
 _MAX_NOTE: Final = 1000
+# How far back past ``since`` a copy of the log is given again (LogStore.copy_operation).
+_COPY_OVERLAP: Final = timedelta(minutes=1)
 
 # What the log can be sorted by: a fixed column, or ``field:NAME`` for any ADIF
 # field. Each maps to a constant SQL expression; a field's name is passed as a
@@ -110,6 +113,20 @@ _STATION_CALL: Final = """
          JOIN log.operator o1 ON o1.id = c1.operator_id
          WHERE v1.qso_id = q.id AND v1.version = 1)
     )
+"""
+# Whether QSO ``v`` is somewhere besides this machine, or never will be: see
+# CopiedQso. ``u`` is what QRZ.com did with it (workspace.qrz_upload); a QSO
+# edited since it was sent there waits to be sent again. The ADIF fields say
+# what LoTW has, and what another logger had uploaded before an import. Only
+# a QSO with an APP_LOGLAB_ field can be practice; looking for the name first
+# spares a long log most of the work.
+_SETTLED: Final = """
+    (coalesce(u.outcome = 'sent' AND u.version = v.version, false)
+     OR coalesce(upper(btrim(log.field_value(v.fields, 'LOTW_QSL_SENT'))) = 'Y', false)
+     OR coalesce(upper(btrim(log.field_value(v.fields, 'LOTW_QSL_RCVD'))) = 'Y', false)
+     OR coalesce(upper(btrim(log.field_value(v.fields, 'QRZCOM_QSO_UPLOAD_STATUS'))) = 'Y', false)
+     OR CASE WHEN v.fields::text ILIKE '%%APP_LOGLAB%%'
+             THEN workspace.is_practice(v.fields) ELSE false END)
 """
 _QSL_WAITING: Final = f"""
     NOT q.deleted
@@ -225,12 +242,53 @@ class QsoVersion:
 
 
 @dataclass(frozen=True, slots=True)
+class HeldVersion:
+    """One QSO version a client keeps a copy of, named exactly enough to look for it."""
+
+    qso_id: uuid.UUID
+    version: int
+    changed_at: datetime
+
+
+@dataclass(frozen=True, slots=True)
+class CopiedQso:
+    """A QSO for a client's copy, with the order it was entered in.
+
+    ``settled`` means no copy is needed to keep it safe from the loss of this
+    machine: its current version is in a QRZ.com logbook, or it is in Logbook
+    of the World, or it is a practice QSO, which is never uploaded.
+    """
+
+    entry: int
+    settled: bool
+    version: QsoVersion
+
+
+@dataclass(frozen=True, slots=True)
+class LogCopy:
+    """What a client needs to keep its copy of part of the log up to date.
+
+    ``count`` is how many QSOs the whole copy should now hold, and ``as_of``
+    the database's clock when it was read, to ask from next time. ``made_since``
+    is set when so many QSOs wait to be uploaded that only those made since
+    then are kept for that reason.
+    """
+
+    as_of: datetime
+    made_since: datetime | None
+    count: int
+    qsos: tuple[CopiedQso, ...]
+
+
+@dataclass(frozen=True, slots=True)
 class Worked:
     """What an operator's personal stats need from one of their QSOs, as logged.
 
     ``band`` is lower case and ``mode`` the ``SUBMODE`` when there is one
     (FT4 rather than MFSK), else the ``MODE``; ``state``, ``dxcc`` and
     ``country`` are the QSO's own fields, empty when it has none.
+    ``from_call`` names those LabLog worked out from the call
+    (``APP_LOGLAB_FROM_CALL``).
     """
 
     qso_start: datetime | None
@@ -239,6 +297,7 @@ class Worked:
     state: str
     dxcc: str
     country: str
+    from_call: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -598,10 +657,12 @@ class LogStore:
             return self.create_qso(record, actor=actor, qso_id=qso_id, note=note), True
         except QsoExistsError:
             first = self.history(qso_id)[0]
+            # What was worked out from the call may have changed since (a newer
+            # license or country list); what was entered decides.
             if first.action is not Action.CREATE or _encode_fields(
-                first.record.fields,
+                without_worked_out(first.record).fields,
                 "record",
-            ) != _encode_fields(record.fields, "record"):
+            ) != _encode_fields(without_worked_out(record).fields, "record"):
                 msg = f"a different QSO already has the ID {qso_id}"
                 raise QsoExistsError(msg) from None
             return self.current(qso_id), False
@@ -1023,6 +1084,38 @@ class LogStore:
         ).fetchall()
         return tuple(_version(row) for row in rows)
 
+    def contests_with(
+        self, call: str, *, operation: uuid.UUID | None = None, limit: int = 200
+    ) -> tuple[QsoVersion, ...]:
+        """Current contest QSOs with ``call``, by anyone at this station, newest first.
+
+        These are where a station's earlier exchanges are found. QSOs in a
+        practice operation, and pretend ones, are left out unless they are in
+        ``operation`` itself, so made-up exchanges never reach a real contest.
+        """
+        rows = self._conn.execute(
+            f"""
+            SELECT {_VERSION_COLUMNS}
+            FROM log.qso q
+            JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            {_VERSION_JOINS}
+            WHERE NOT q.deleted
+              AND v.call = upper(btrim(%(call)s))
+              AND nullif(btrim(log.field_value(v.fields, 'CONTEST_ID')), '') IS NOT NULL
+              AND (coalesce(btrim(log.field_value(v.fields, 'APP_LOGLAB_OPERATION'))
+                            = %(operation)s::text, false)
+                   OR NOT workspace.is_practice(v.fields))
+            ORDER BY v.qso_start DESC NULLS LAST, q.entry_seq DESC
+            LIMIT %(limit)s
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {
+                "call": call,
+                "operation": None if operation is None else str(operation),
+                "limit": max(limit, 0),
+            },
+        ).fetchall()
+        return tuple(_version(row) for row in rows)
+
     def program_qsos(
         self,
         *,
@@ -1073,6 +1166,138 @@ class LogStore:
         ).fetchall()
         return tuple(_version(row) for row in rows)
 
+    def copy_operation(self, operation_id: uuid.UUID, since: datetime | None = None) -> LogCopy:
+        """Every current QSO of an operation, or only what changed after ``since``.
+
+        Without ``since``, deleted QSOs are left out. With it, QSOs deleted
+        since are included, so the client can take them out of its copy.
+        A change is dated when its transaction began, so ones dated up to
+        ``_COPY_OVERLAP`` before ``since`` are given again.
+        """
+        where = "btrim(log.field_value(v.fields, 'APP_LOGLAB_OPERATION')) = %(operation)s"
+        return self._copy(
+            f"""
+            WHERE {where}
+              AND CASE WHEN %(since)s::timestamptz IS NULL THEN NOT q.deleted
+                       ELSE c.changed_at >= %(since)s::timestamptz - %(overlap)s::interval END
+            ORDER BY q.entry_seq
+            """,
+            f"""
+            SELECT count(*), transaction_timestamp(), NULL
+            FROM log.qso q
+            JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            WHERE NOT q.deleted AND {where}
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {"operation": str(operation_id), "since": since, "overlap": _COPY_OVERLAP},
+        )
+
+    def copy_everyday(
+        self, newest: int, since: datetime | None = None, *, many: int, recent: timedelta
+    ) -> LogCopy:
+        """The ``newest`` latest QSOs, and every older one not uploaded anywhere yet.
+
+        Together, whatever they were logged in. When that comes to more than
+        ``many`` QSOs, those made longer ago than ``recent`` are left out
+        unless they are among the latest: a pile that size is an old log
+        nobody means to upload, not QSOs waiting their turn. With ``since``, every QSO
+        changed or sent to QRZ.com after it (see :meth:`copy_operation`),
+        whether or not it still belongs: the client leaves out the ones that
+        are no longer among the latest and are ``settled`` or made before
+        ``made_since``.
+        """
+        latest = """
+            q.entry_seq >= coalesce((SELECT min(n.entry_seq) FROM
+                (SELECT entry_seq FROM log.qso WHERE NOT deleted
+                 ORDER BY entry_seq DESC LIMIT %(newest)s) n), 0)
+        """
+        return self._copy(
+            f"""
+            WHERE CASE WHEN %(since)s::timestamptz IS NULL
+                       THEN NOT q.deleted AND ({latest} OR (NOT {_SETTLED}
+                            AND coalesce(v.qso_start >= %(made_since)s::timestamptz, true)))
+                       ELSE greatest(c.changed_at, u.done_at)
+                            >= %(since)s::timestamptz - %(overlap)s::interval END
+            ORDER BY q.entry_seq
+            """,
+            f"""
+            WITH wanted AS MATERIALIZED (
+                SELECT v.qso_start, {latest} AS latest
+                FROM log.qso q
+                JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+                LEFT JOIN workspace.qrz_upload u ON u.qso_id = q.id
+                WHERE NOT q.deleted AND ({latest} OR NOT {_SETTLED})
+            ), cut AS (
+                SELECT CASE WHEN count(*) > %(many)s
+                            THEN date_trunc('milliseconds',
+                                            transaction_timestamp() - %(recent)s::interval)
+                       END AS made_since
+                FROM wanted
+            )
+            SELECT (SELECT count(*) FROM wanted w
+                    WHERE w.latest OR coalesce(w.qso_start >= cut.made_since, true)),
+                   transaction_timestamp(), cut.made_since
+            FROM cut
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {
+                "newest": max(newest, 1),
+                "since": since,
+                "overlap": _COPY_OVERLAP,
+                "many": many,
+                "recent": recent,
+            },
+        )
+
+    def _copy(self, which: str, totals: str, values: dict[str, object]) -> LogCopy:
+        with self._conn.transaction():
+            # One snapshot, so the count is of the same log as the QSOs.
+            self._conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
+            total = self._conn.execute(totals, values).fetchone()
+            assert total is not None  # noqa: S101 - both forms always give a row
+            rows = self._conn.execute(
+                f"""
+                SELECT {_VERSION_COLUMNS}, q.entry_seq, {_SETTLED}
+                FROM log.qso q
+                JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+                {_VERSION_JOINS}
+                LEFT JOIN workspace.qrz_upload u ON u.qso_id = q.id
+                {which}
+                """,  # noqa: S608 - constant fragments only; values are parameters
+                {**values, "made_since": total[2]},
+            ).fetchall()
+        return LogCopy(
+            as_of=total[1],
+            made_since=total[2],
+            count=int(total[0]),
+            qsos=tuple(CopiedQso(int(row[-2]), bool(row[-1]), _version(row[:-2])) for row in rows),
+        )
+
+    def not_held(self, copies: Sequence[HeldVersion]) -> frozenset[uuid.UUID]:
+        """The QSOs among ``copies`` this log does not hold, exactly that version and all.
+
+        A client asks before it lets go of a copy. A version counts as held
+        only when it is here with the same number and the same time of change,
+        current or in the QSO's history; a deleted QSO is still held.
+        """
+        rows = self._conn.execute(
+            """
+            SELECT h.qso_id
+            FROM unnest(%s::uuid[], %s::integer[], %s::timestamptz[])
+                 AS h (qso_id, version, changed_at)
+            WHERE NOT EXISTS (
+                SELECT FROM log.qso_version v
+                JOIN log.changeset c ON c.id = v.changeset_id
+                WHERE v.qso_id = h.qso_id AND v.version = h.version
+                  AND c.changed_at = h.changed_at
+            )
+            """,
+            (
+                [h.qso_id for h in copies],
+                [h.version for h in copies],
+                [h.changed_at for h in copies],
+            ),
+        ).fetchall()
+        return frozenset(row[0] for row in rows)
+
     def operator_qsos(self, operator: str) -> tuple[Worked, ...]:
         """Every current QSO ``operator`` made, oldest first, for their personal stats.
 
@@ -1088,7 +1313,8 @@ class LogStore:
                             v.mode, ''),
                    coalesce(upper(btrim(log.field_value(v.fields, 'STATE'))), ''),
                    coalesce(btrim(log.field_value(v.fields, 'DXCC')), ''),
-                   coalesce(upper(btrim(log.field_value(v.fields, 'COUNTRY'))), '')
+                   coalesce(upper(btrim(log.field_value(v.fields, 'COUNTRY'))), ''),
+                   coalesce(upper(btrim(log.field_value(v.fields, 'APP_LOGLAB_FROM_CALL'))), '')
             FROM log.qso q
             JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
             JOIN log.changeset c ON c.id = v.changeset_id
@@ -1217,15 +1443,32 @@ class LogStore:
             records = self._current_records("q.import_batch_id = %s", (import_id,))
         return AdifDocument(batch.header, records)
 
-    def export_log(self, header: Header) -> AdifDocument:
-        """Every QSO that is not deleted, in the order entered, under ``header``."""
+    def export_log(
+        self,
+        header: Header,
+        which: QsoFilter = QsoFilter(),  # noqa: B008 - frozen, so safe to share
+    ) -> AdifDocument:
+        """Every QSO that is not deleted, in the order entered, under ``header``.
+
+        ``which`` keeps only one operation's or one operator's QSOs, chosen as
+        :meth:`find` chooses them.
+        """
         rows = self._conn.execute(
-            """
+            f"""
             SELECT v.fields
             FROM log.qso q
             JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            {_VERSION_JOINS}
             WHERE NOT q.deleted
+              AND (%(operation)s::text IS NULL OR %(operation)s::text
+                   = btrim(log.field_value(v.fields, 'APP_LOGLAB_OPERATION')))
+              AND (%(operator)s::text IS NULL OR upper(btrim(%(operator)s::text)) = upper(coalesce(
+                   nullif(btrim(log.field_value(v.fields, 'OPERATOR')), ''), o.callsign)))
             ORDER BY q.entry_seq
-            """,
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {
+                "operation": None if which.operation is None else str(which.operation),
+                "operator": which.operator,
+            },
         ).fetchall()
         return AdifDocument(header, tuple(Record(_decode_fields(row[0])) for row in rows))

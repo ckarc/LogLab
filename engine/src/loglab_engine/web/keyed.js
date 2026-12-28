@@ -10,9 +10,11 @@
 // like any of these. It only fills in New QSO's own boxes, as picking from
 // their lists does: nothing here can tune a radio (Principle IX).
 //
-// With no radio to say, the frequency stays for the next QSO, like the band
-// does, until it or the band is changed. Once a radio reports, New QSO follows
-// the radio (radio.js, Principle X).
+// With no radio connected, the next QSO starts from this computer's last one:
+// its frequency, band and mode (brian, 2026-12-28), kept in this browser so a
+// reload changes nothing. A frequency carried over is marked "last QSO", since
+// nobody has said it still holds. Once a radio reports, New QSO follows the
+// radio instead (radio.js, Principle X).
 "use strict";
 
 (() => {
@@ -33,7 +35,10 @@
     "6cm": [5650000, 5925000], "3cm": [10000000, 10500000], "1.25cm": [24000000, 24250000],
   };
   const SIDEBANDS = new Set(["USB", "LSB"]);
-  let kept = null; // the frequency the operator entered, to keep for the next QSO
+  const LAST_KEY = "loglab.last-qso-on"; // the last QSO's band, mode and frequency, in this browser
+  const fromLast = $("#freq-from-last");
+  let kept = null; // the frequency to keep: the operator's own, or the last QSO's
+  let storing = null; // what the QSO being stored is on
 
   const offered = (select) => [...select.options].map((o) => o.value);
   const bandAt = (khz) => Object.keys(EDGES).find((b) => EDGES[b][0] <= khz && khz <= EDGES[b][1]) || null;
@@ -113,12 +118,65 @@
     const edges = EDGES[form.BAND.value];
     const outside = (mhz) => mhz && edges && !(edges[0] <= Number(mhz) * 1000 && Number(mhz) * 1000 <= edges[1]);
     if (outside(kept)) kept = null;
-    if (outside(form.FREQ.value.trim())) form.FREQ.value = "";
+    if (outside(form.FREQ.value.trim())) {
+      form.FREQ.value = "";
+      fromLast.hidden = true;
+    }
   });
-  form.FREQ.addEventListener("input", (event) => { if (event.isTrusted) kept = form.FREQ.value.trim() || null; });
-  form.FREQ.addEventListener("change", (event) => { if (!event.isTrusted) kept = null; }); // the radio filled it in
-  document.addEventListener("loglab:entry-reset", () => {
-    if (kept && !form.FREQ.value) form.FREQ.value = kept;
+  form.FREQ.addEventListener("input", (event) => {
+    fromLast.hidden = true;
+    if (event.isTrusted) kept = form.FREQ.value.trim() || null;
+  });
+  form.FREQ.addEventListener("change", (event) => {
+    if (event.isTrusted) return;
+    kept = null; // the radio filled it in
+    fromLast.hidden = true;
+  });
+
+  // -- From one QSO to the next, with no radio -------------------------------
+
+  form.addEventListener("submit", () => {
+    storing = { band: form.BAND.value, mode: form.MODE.value, freq: form.FREQ.value.trim() };
+  }, { capture: true });
+
+  document.addEventListener("loglab:entry-reset", (event) => {
+    if (!event.detail?.cleared && storing) {
+      kept = storing.freq || null;
+      try {
+        localStorage.setItem(LAST_KEY, JSON.stringify(storing));
+      } catch { /* a reload then starts from the usual band and mode */ }
+    }
+    storing = null;
+    // radio.js has already filled the box in if a radio is reporting.
+    if (!kept || form.FREQ.value) return;
+    form.FREQ.value = kept;
+    fromLast.hidden = false;
+  });
+
+  // After a reload: the last QSO's band and mode, if they are offered here,
+  // and its frequency. Set without an "input" event, which would mean the
+  // operator chose them: a radio that reports then still has its say.
+  let restored = false;
+  document.addEventListener("loglab:overlay-shown", () => {
+    if (restored) return;
+    restored = true;
+    let last = null;
+    try {
+      last = JSON.parse(localStorage.getItem(LAST_KEY) || "null");
+    } catch { /* nothing usable was kept */ }
+    if (!last || !$("#freq-from-radio").hidden || form.FREQ.value) return; // a radio, or the operator, got there first
+    const put = (select, value) => {
+      if (select.value === value || !offered(select).includes(value)) return;
+      select.value = value;
+      select.dispatchEvent(new Event("change"));
+    };
+    put(form.BAND, last.band);
+    put(form.MODE, last.mode);
+    if (typeof last.freq === "string" && /^\d+(\.\d+)?$/.test(last.freq) && form.BAND.value === last.band) {
+      kept = last.freq;
+      form.FREQ.value = kept;
+      fromLast.hidden = false;
+    }
   });
 
   // Whether what is typed so far may still turn out to be one of these, so a

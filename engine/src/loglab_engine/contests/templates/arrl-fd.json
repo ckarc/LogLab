@@ -44,6 +44,18 @@
     "show": ["rate", "hourly", "score", "band_mode", "operators", "dupes", "sections"],
     "points": {"CW": 2, "Digital": 2, "Phone": 1}
   },
+  "cabrillo": {
+    "sent": [{"fields": ["STX_STRING"], "label": "Class and section sent", "width": 7}],
+    "received": [
+      {"fields": ["CLASS"], "label": "Class", "width": 3},
+      {"fields": ["ARRL_SECT"], "label": "Section", "width": 3}
+    ],
+    "location": "section",
+    "submit": "https://field-day.arrl.org/fdentry.php",
+    "notes": [
+      "ARRL takes this file in place of a dupe sheet. It is not the entry by itself: the entry is the summary you fill in on ARRL's Field Day web page (2026 rules 8.3 and 8.7)."
+    ]
+  },
   "entry": {
     "fields": ["CALL", "CLASS", "ARRL_SECT", "BAND", "MODE", "FREQ", "QSO_DATE", "TIME_ON", "COMMENT"],
     "store_after": "ARRL_SECT"

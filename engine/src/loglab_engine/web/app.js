@@ -52,6 +52,7 @@
   const MAP_LOOKS = ["dark", "light"];
   const WORLD_QSOS = 50; // how many of the latest QSOs the world map draws, until the operator chooses
   const MAX_WORLD_QSOS = 500;
+  const MAX_ARRANGEMENTS = 32; // how many overlays' arrangements are kept
   const LOG_ROWS = 10; // how many QSOs the Log shows before its bar, until the operator chooses
   const LOG_ROW_CHOICES = [3, 5, 10, 15, 20, 25, 30, 50];
   const MAX_LOG_ROWS = 100;
@@ -63,6 +64,8 @@
     detail: null,
     theme: "auto",
     operation: null,
+    overlay: null,
+    starting: true,
     by_overlay: {},
     world_qsos: WORLD_QSOS,
     map_tabs: {},
@@ -117,6 +120,7 @@
   ]);
 
   const $ = (selector, root = document) => root.querySelector(selector);
+  const Offline = window.LabLogOffline; // this browser's copy of the log (offline.js)
   let session = null;
   let current = null; // the QSO open in the detail window
   let selected = null; // the QSO selected (highlighted) in the Log
@@ -135,16 +139,28 @@
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (session) headers.Authorization = `Bearer ${session.token}`;
+    // With no Engine, what this browser kept of its last answer will do for
+    // what the page needs to open (offline.js).
+    const unreached = async () => {
+      Offline.unreachable(path);
+      const kept = await Offline.keptAnswer(method, path);
+      if (kept !== undefined) return kept;
+      throw new ApiError(0, "The Engine cannot be reached. Nothing was changed.");
+    };
+    if (Offline.skip(method, path)) return unreached();
+    const patience = Offline.patience(method, path);
     let response;
     try {
       response = await fetch(`/api/v1${path}`, {
         method,
         headers,
         body: body === undefined ? undefined : JSON.stringify(body),
+        signal: patience ? AbortSignal.timeout(patience) : undefined,
       });
     } catch {
-      throw new ApiError(0, "The Engine cannot be reached. Nothing was changed.");
+      return unreached();
     }
+    if (Offline.isGateway(response.status)) return unreached();
     if (response.status === 401 && session) {
       forget();
       showSignIn("Your session has ended. Sign in again.");
@@ -152,9 +168,24 @@
     }
     if (response.status === 204) return null;
     if (response.ok && answered) answered(response);
-    const data = await response.json().catch(() => null);
+    const data = await response.json().catch(() => undefined);
     if (!response.ok) throw new ApiError(response.status, describe(data) || response.statusText);
+    if (data === undefined) return unreached(); // cut off partway through the answer
+    Offline.reached();
+    Offline.keepAnswer(method, path, data);
     return data;
+  }
+
+  // A file the Engine writes (export.js): the whole answer, for its headers too.
+  async function file(path) {
+    let response;
+    try {
+      response = await fetch(`/api/v1${path}`, { headers: session ? { Authorization: `Bearer ${session.token}` } : {} });
+    } catch {
+      throw new ApiError(0, "The Engine cannot be reached.");
+    }
+    if (!response.ok) throw new ApiError(response.status, describe(await response.json().catch(() => null)) || response.statusText);
+    return response;
   }
 
   // lookup.js (the QRZ.com lookup) reaches the Engine through the same API.
@@ -178,6 +209,7 @@
   let overlayDefault = null; // the operator's overlay's starting layout, if it has one
   window.LabLog = Object.freeze({
     api,
+    file,
     session: () => session,
     layout: () => layout,
     useLayout,
@@ -189,7 +221,8 @@
       column: logColumn,
       suggested: [...Object.keys(LOG_COLUMNS), ...SUGGESTED_FIELDS.map((f) => `field:${f}`)],
     }),
-    openQso: (id) => openDetail(id),
+    // ``ask`` names fields to show even if the QSO lacks them (export.js).
+    openQso: (id, ask) => openDetail(id, ask),
     // Who a call is (profile.js and lookup.js both ask): one question per call
     // for a minute, so the profile box and the form fill share one answer.
     lookup: (call) => lookupOnce(call),
@@ -361,6 +394,7 @@
 
   let layout = structuredClone(DEFAULT_LAYOUT);
   let saveTimer = null;
+  let layoutOwed = false; // the layout was changed while the Engine was out of reach
 
   const moduleEl = (id) => $(`.module[data-module="${id}"]`);
 
@@ -428,10 +462,15 @@
     const theme = saved && saved.theme in THEMES ? saved.theme : "auto";
     const op = saved && saved.operation;
     const operation = op && typeof op.id === "string" ? { id: op.id, gota: op.gota === true } : null;
+    // The overlay the boxes and tables above are arranged for, once known.
+    const overlay = saved && typeof saved.overlay === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(saved.overlay) ? saved.overlay : null;
+    // Whether that is still a starting layout, never arranged by the operator.
+    const starting = Boolean(saved && saved.starting === true);
     // Each overlay's own arrangement, kept while another overlay is in use (overlay.js).
     const by_overlay = {};
     for (const [id, kept] of Object.entries((saved && saved.by_overlay) || {})) {
       if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || !kept || !Array.isArray(kept.modules)) continue;
+      if (Object.keys(by_overlay).length >= MAX_ARRANGEMENTS) break;
       const inner = normalize({ modules: kept.modules, tables: kept.tables });
       by_overlay[id] = { modules: inner.modules, tables: inner.tables };
     }
@@ -458,9 +497,10 @@
     const distance_unit = saved && saved.distance_unit === "km" ? "km" : "mi";
     const log_mine = !(saved && saved.log_mine === false);
     const stats_mine = Boolean(saved && saved.stats_mine === true);
+    const quickstart = !(saved && saved.quickstart === false);
     const rows = saved && Number(saved.log_rows);
     const log_rows = Number.isInteger(rows) && rows >= 1 && rows <= MAX_LOG_ROWS ? rows : LOG_ROWS;
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows };
+    return { version: 1, modules, tables, panels, detail, theme, operation, overlay, starting, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows, quickstart };
   }
 
   function applyTheme(theme) {
@@ -530,6 +570,7 @@
   // Change part of the layout, show it, and save it (overlay.js).
   function useLayout(change) {
     layout = normalize({ ...layout, ...change });
+    if (change.starting) noteStarting();
     applyLayout();
     saveLayout();
     for (const table of Object.values(TABLES)) table.refresh();
@@ -740,14 +781,24 @@
     showBoxPicker();
   }
 
+  // A starting layout is the operator's own once they move, size, show or hide
+  // a box, or choose columns.
+  let startedAs = "";
+  const arrangedAs = () => JSON.stringify([layout.modules, Object.entries(layout.tables).map(([id, t]) => [id, t.columns])]);
+  function noteStarting() { startedAs = arrangedAs(); }
+
   function saveLayout() {
+    if (layout.starting && arrangedAs() !== startedAs) layout.starting = false;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       if (!session) return;
       try {
         await api("PUT", "/layout", layout);
+        layoutOwed = false;
         $("#arrange-hint").classList.remove("error");
       } catch (e) {
+        layoutOwed = e.status === 0; // saved once the Engine is back
+        if (layoutOwed) Offline.keepAnswer("GET", "/layout", { layout });
         $("#arrange-hint").textContent = `Your layout was not saved: ${e.message}`;
         $("#arrange-hint").classList.add("error");
       }
@@ -780,17 +831,18 @@
     return true;
   }
 
-  async function loadLayout() {
+  async function loadLayout(signedIn) {
     try {
       const saved = await api("GET", "/layout");
       layout = normalize(saved.layout || DEFAULT_LAYOUT);
     } catch {
       layout = { ...normalize(DEFAULT_LAYOUT), theme: rememberedTheme() }; // until the Engine answers
     }
+    noteStarting();
     applyTheme(layout.theme);
     applyLayout();
     for (const table of Object.values(TABLES)) table.refresh();
-    document.dispatchEvent(new CustomEvent("loglab:layout-loaded"));
+    document.dispatchEvent(new CustomEvent("loglab:layout-loaded", { detail: { signedIn } }));
   }
 
   // Locked is the normal state. Unlocked, every box shows a handle to move it.
@@ -1338,15 +1390,33 @@
   // A box in a window of its own, to drag onto a second screen. Where the
   // browser can tell (Chrome, at http://127.0.0.1 or over HTTPS), and the
   // operator allows it, the window opens on the other screen by itself.
-  function popOut(id) {
-    const win = window.open(`/?module=${id}`, `loglab-${id}`, "popup,width=1200,height=820");
-    if (!win || !("getScreenDetails" in window)) return;
+  // The Map box may have several windows, each with its own map (`tab`).
+  function popOut(id, tab = null) {
+    const already = id === "map" ? mapWindows.size : 0;
+    const url = tab ? `/?module=${id}&tab=${tab}` : `/?module=${id}`;
+    const name = id === "map" ? `loglab-map-${newId()}` : `loglab-${id}`;
+    const offset = already ? `,left=${80 * already},top=${60 * already}` : "";
+    const win = window.open(url, name, `popup,width=1200,height=820${offset}`);
+    // From a window already popped out, the other screen may be the workspace's.
+    if (!win || SOLO || !("getScreenDetails" in window)) return;
     window.getScreenDetails().then((screens) => {
-      const other = screens.screens.find((s) => s !== screens.currentScreen);
+      // Each further map goes to a further screen; with none left, it stays
+      // where it opened rather than cover a map already out.
+      const other = screens.screens.filter((s) => s !== screens.currentScreen)[already];
       if (!other) return;
       win.moveTo(other.availLeft, other.availTop);
       win.resizeTo(other.availWidth, other.availHeight);
     }).catch(() => { /* not allowed: the operator drags it over */ });
+  }
+
+  // Another map in a window of its own, beside those already out: first the
+  // one this operation uses, then the others in the order of the tabs.
+  function popOutAnotherMap() {
+    const out = new Set([...mapWindows.values()].map((w) => w.tab));
+    if (SOLO === "map") out.add(moduleEl("map").dataset.tab);
+    const start = $("#map .map-tabs .start");
+    const order = [...(start ? [start.dataset.tab] : []), ...MAP_TABS];
+    popOut("map", order.find((tab) => !out.has(tab)) || order[0]);
   }
 
   // -- Which boxes show: a list in the Menu, beside Unlock ----------------
@@ -1409,61 +1479,123 @@
   // The window says it is open every second, and that it has closed when it
   // does; this page leaves the box out while it hears from it. Nothing is
   // saved: closing the window, or losing it, brings the box back here.
+  // The Map box may be out in several windows at once, each saying which map
+  // it shows; it comes back here when the last of them closes.
   const ELSEWHERE_MS = 3500;
+  // Every window holds a connection open (live.js) and a browser allows six to
+  // one server, so no more maps are offered once this many windows are out.
+  const MAX_WINDOWS = 4;
+  const WINDOW = newId(); // this window, among those of this browser
   const elsewhere = new Map(); // box id -> when its window last said it was open
+  const mapWindows = new Map(); // window -> { tab, heard }, for each other window showing a map
   const boxes = "BroadcastChannel" in window ? new BroadcastChannel("loglab-boxes") : null;
 
   function hearWindows() {
     if (!boxes) return;
     if (SOLO) {
-      const say = () => boxes.postMessage({ open: SOLO });
+      const say = () => boxes.postMessage({ open: SOLO, win: WINDOW, tab: SOLO === "map" ? moduleEl("map").dataset.tab : null });
       say();
       setInterval(say, 1000);
-      window.addEventListener("pagehide", () => boxes.postMessage({ closed: SOLO }));
-      boxes.addEventListener("message", (event) => { if (event.data.bringBack === SOLO) window.close(); });
-      return;
+      window.addEventListener("pagehide", () => boxes.postMessage({ closed: SOLO, win: WINDOW }));
+      if (SOLO === "map") new MutationObserver(say).observe(moduleEl("map"), { attributes: true, attributeFilter: ["data-tab"] });
     }
-    const update = () => {
+    const forgetQuiet = () => {
       const now = Date.now();
-      let changed = false;
-      for (const [id, heard] of elsewhere) {
-        if (now - heard > ELSEWHERE_MS) { elsewhere.delete(id); changed = true; }
-      }
-      return changed;
+      for (const [win, { heard }] of mapWindows) if (now - heard > ELSEWHERE_MS) mapWindows.delete(win);
+      for (const [id, heard] of elsewhere) if (now - heard > ELSEWHERE_MS) elsewhere.delete(id);
+    };
+    const boxesOut = () => [...elsewhere.keys()].join();
+    const mapsOut = () => [...mapWindows].map(([win, { tab }]) => `${win} ${tab}`).join();
+    const follow = (change) => {
+      const [hadBoxes, hadMaps] = [boxesOut(), mapsOut()];
+      change();
+      forgetQuiet();
+      const moved = boxesOut() !== hadBoxes;
+      if (moved || mapsOut() !== hadMaps) showElsewhere(moved);
     };
     boxes.addEventListener("message", (event) => {
-      const { open, closed } = event.data || {};
-      const was = new Set(elsewhere.keys());
-      if (POPPABLE.includes(open)) elsewhere.set(open, Date.now());
-      if (POPPABLE.includes(closed)) elsewhere.delete(closed);
-      if (update() || was.size !== elsewhere.size || [...was].some((id) => !elsewhere.has(id))) showElsewhere();
+      const { open, closed, bringBack, win, tab } = event.data || {};
+      if (SOLO && bringBack === SOLO && (!win || win === WINDOW)) { window.close(); return; }
+      follow(() => {
+        if (POPPABLE.includes(open)) elsewhere.set(open, Date.now());
+        if (open === "map" && typeof win === "string") mapWindows.set(win, { tab: MAP_TABS.includes(tab) ? tab : null, heard: Date.now() });
+        if (closed === "map") mapWindows.delete(win);
+        if (POPPABLE.includes(closed) && !(closed === "map" && mapWindows.size)) elsewhere.delete(closed);
+      });
     });
-    setInterval(() => { if (update()) showElsewhere(); }, 1000);
+    setInterval(() => follow(() => {}), 1000);
+  }
+
+  // How many windows are out, this one included when it is one of them.
+  const windowsOut = () => (SOLO ? 1 : 0) + mapWindows.size + [...elsewhere.keys()].filter((id) => id !== "map" && id !== SOLO).length;
+
+  function offerAnotherMap(button) {
+    button.disabled = windowsOut() >= MAX_WINDOWS;
+    button.title = button.disabled
+      ? `${MAX_WINDOWS} windows are open, as many as LabLog can keep up to date. Close one to open another map.`
+      : "Open another map in a window of its own";
   }
 
   // Say which boxes are in other windows, with a way to bring each back.
-  function showElsewhere() {
+  // `moved` says a box left this page or came back to it.
+  function showElsewhere(moved = true) {
+    if (SOLO) {
+      const another = $("#another-map");
+      if (another) offerAnotherMap(another);
+      return;
+    }
     const line = $("#elsewhere");
     line.replaceChildren();
-    for (const id of elsewhere.keys()) {
+    const link = (text, act) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "link";
+      button.textContent = text;
+      button.addEventListener("click", act);
+      return button;
+    };
+    const say = (text, ...buttons) => {
       const item = document.createElement("span");
-      item.textContent = `${MODULES[id]} is open in its own window.`;
-      const back = document.createElement("button");
-      back.type = "button";
-      back.className = "link";
-      back.textContent = "Bring it back";
-      back.addEventListener("click", () => {
-        boxes.postMessage({ bringBack: id });
-        elsewhere.delete(id);
-        showElsewhere();
-      });
-      item.append(" ", back);
+      item.textContent = text;
+      for (const button of buttons) item.append(" ", button);
       line.append(item);
+    };
+    const back = (id, text = "Bring it back") => link(text, () => {
+      boxes.postMessage({ bringBack: id });
+      elsewhere.delete(id);
+      if (id === "map") mapWindows.clear();
+      showElsewhere();
+    });
+    for (const id of elsewhere.keys()) {
+      if (id !== "map") { say(`${MODULES[id]} is open in its own window.`, back(id)); continue; }
+      const several = mapWindows.size > 1;
+      for (const [win, { tab }] of several ? mapWindows : []) {
+        const name = tab ? $(`#map .map-tabs [data-tab="${tab}"]`).textContent : MODULES.map;
+        say(`${MODULES.map} (${name}) is open in its own window.`, link("Close it", () => boxes.postMessage({ bringBack: "map", win })));
+      }
+      const another = link("Open another map", popOutAnotherMap);
+      offerAnotherMap(another);
+      if (several) say("", back(id, "Bring the map back"), another);
+      else say(`${MODULES.map} is open in its own window.`, back(id), another);
     }
     line.hidden = elsewhere.size === 0;
+    if (!moved) return;
     applyLayout();
     // A box coming back shows what changed while it was away.
     document.dispatchEvent(new CustomEvent("loglab:log-loaded"));
+  }
+
+  // In a window of its own, the Map box offers another map in another window.
+  function buildAnotherMap() {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "another-map";
+    button.className = "link popout";
+    button.textContent = "⧉";
+    button.setAttribute("aria-label", "Open another map in a window of its own");
+    offerAnotherMap(button);
+    button.addEventListener("click", popOutAnotherMap);
+    $("h2", moduleEl("map")).append(button);
   }
 
   function buildPopOuts() {
@@ -1475,7 +1607,7 @@
       button.textContent = "⧉";
       button.title = `Pop out: open ${MODULES[id]} in a window of its own, to put on another screen`;
       button.setAttribute("aria-label", `Pop out ${MODULES[id]}`);
-      button.addEventListener("click", () => popOut(id));
+      button.addEventListener("click", () => popOut(id, id === "map" ? moduleEl("map").dataset.tab : null));
       ($(".log-tools", moduleEl(id)) || $("h2", moduleEl(id))).append(button);
     }
   }
@@ -1868,7 +2000,8 @@
     $("#sign-in-form [name=callsign]").focus();
   }
 
-  function showApp() {
+  // ``signedIn`` is true just after signing in, not when the page is reloaded.
+  function showApp(signedIn = false) {
     $("#sign-in").hidden = true;
     $("#app").hidden = false;
     $("#who").hidden = false;
@@ -1884,7 +2017,7 @@
     if (!mayLog) setError("#entry", "You can view the log but not change it (no log permission).");
     resetEntry();
     renderJournal();
-    loadLayout(); // then shows the log, sorted the operator's way
+    loadLayout(signedIn); // then shows the log, sorted the operator's way
     flushJournal();
   }
 
@@ -1902,7 +2035,7 @@
       remember(await api("POST", "/sessions", body));
       try { localStorage.setItem("loglab.station", body.station); } catch { /* private mode */ }
       form.secret.value = "";
-      showApp();
+      showApp(true);
     } catch (e) {
       error.textContent = e.message;
       form.secret.select();
@@ -1910,6 +2043,7 @@
   }
 
   async function signOut() {
+    await Offline.signOut();
     try { await api("DELETE", "/sessions/current"); } catch { /* already ended */ }
     forget();
     closeDetail();
@@ -1971,6 +2105,34 @@
     const mirror = input.nextElementSibling;
     mirror.replaceChildren(callsign(input.value.toUpperCase()));
     mirror.scrollLeft = input.scrollLeft;
+  }
+
+  // Any other box a callsign is typed in, made to look and act like the Call
+  // box: capitals as you type, zeros slashed. What it shows is redrawn when
+  // code fills it in too, so it can never show a call it no longer holds.
+  function callBox(input) {
+    const field = document.createElement("span");
+    field.className = "zero-field";
+    const mirror = document.createElement("span");
+    mirror.className = "zero-mirror";
+    mirror.setAttribute("aria-hidden", "true");
+    input.replaceWith(field);
+    field.append(input, mirror);
+    const draw = () => {
+      mirror.replaceChildren(callsign(input.value));
+      mirror.scrollLeft = input.scrollLeft;
+    };
+    const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get() { return own.get.call(this); },
+      set(value) { own.set.call(this, value); draw(); },
+    });
+    entryCapitals(input);
+    for (const type of ["input", "change", "scroll", "keyup", "select", "blur"]) input.addEventListener(type, draw);
+    input.form?.addEventListener("reset", () => setTimeout(draw)); // once the box is emptied
+    draw();
+    return field;
   }
 
   // Every typed box on New QSO shows capitals as you type, whatever the
@@ -2057,7 +2219,9 @@
     // Into the journal before it goes anywhere (Principle XV).
     const journaled = writeJournal([...readJournal(), entry]);
     try {
-      const result = journaled ? await send(entry) : await api("POST", "/qsos", body(entry));
+      // With the Engine known to be out of reach, there is no waiting for it.
+      if (journaled && Offline.out()) renderJournal();
+      const result = !journaled ? await api("POST", "/qsos", body(entry)) : Offline.out() ? null : await send(entry);
       if (result === null) {
         // Not confirmed yet: this stays on screen (Principle XV).
         notice.textContent = `${summary(entry)} is saved in this browser but not logged yet: ` +
@@ -2111,6 +2275,10 @@
     const found = qso.fields.find((f) => f.name.toUpperCase() === name);
     return found ? found.value : "";
   }
+
+  // Whether LabLog worked a field out from the call, rather than being told it.
+  const WORKED_OUT = "Worked out from the call by LabLog, not logged by the operator";
+  const workedOut = (qso, name) => field(qso, "APP_LOGLAB_FROM_CALL").toUpperCase().split(/\s+/).includes(name);
 
   function utcDate(text) {
     return text ? text.slice(0, 10) : "";
@@ -2166,11 +2334,18 @@
     return FIELD_NAME.test(typed) ? upper : null;
   }
 
+  // A worked-out value is set apart from a logged one (Principle XX).
+  function fieldShown(qso, name) {
+    const value = field(qso, name);
+    if (!value || !workedOut(qso, name)) return value;
+    return Object.assign(document.createElement("span"), { className: "worked-out", title: WORKED_OUT, textContent: value });
+  }
+
   function logColumn(key) {
     if (LOG_COLUMNS[key]) return LOG_COLUMNS[key];
     const name = key.slice("field:".length).toUpperCase();
     const shown = FIELD_SHOWN[name];
-    return { label: shown ? shown.label : fieldLabel(name), sort: `field:${name}`, render: shown ? shown.render : (q) => field(q, name) };
+    return { label: shown ? shown.label : fieldLabel(name), sort: `field:${name}`, render: shown ? shown.render : (q) => fieldShown(q, name) };
   }
 
   let logTable = null;
@@ -2225,12 +2400,28 @@
     try {
       qsos = await api("GET", `/qsos?${params}`, undefined, (response) => { mark = response.headers.get("LabLog-Log-Mark"); });
     } catch (e) {
+      const copied = e.status === 0 && !$("#show-deleted").checked
+        ? await Offline.log({ sort: order.sort, descending: order.descending, call, mine: inOperation && layout.log_mine ? session?.operator : null }) : null;
       if (ask !== logAsked) return;
-      $("#count").textContent = e.message;
+      if (!copied) {
+        $("#count").textContent = e.message;
+        return;
+      }
+      showLog(copied.qsos);
+      $("#count").textContent = `${copied.qsos.length} shown from this browser's copy, as of ${utcTime(copied.asOf)} UTC: the Engine can't be reached`;
       return;
     }
     if (ask !== logAsked) return; // asked again since: that answer is the one to show
     logMark = mark;
+    showLog(qsos);
+    // A QSO the Engine once gave this browser and no longer has: said, not hidden.
+    const unheld = Offline.unheld();
+    $("#count").textContent = `${qsos.length === 100 ? "first 100" : qsos.length} shown${unheld ? ` · ${unheld} more kept only in this browser` : ""}`;
+    // Other modules that show the log (map.js) follow it.
+    document.dispatchEvent(new CustomEvent("loglab:log-loaded"));
+  }
+
+  function showLog(qsos) {
     logTable.render(qsos, (row, qso) => {
       if (qso.deleted) row.className = "deleted";
       row.dataset.qso = qso.id;
@@ -2238,10 +2429,7 @@
       // A click selects the row (the station profile follows it); a second click lets it go.
       row.addEventListener("click", () => selectQso(selected && selected.id === qso.id ? null : qso));
     });
-    $("#count").textContent = `${qsos.length === 100 ? "first 100" : qsos.length} shown`;
     $("#count").title = logTable.describeSort();
-    // Other modules that show the log (map.js) follow it.
-    document.dispatchEvent(new CustomEvent("loglab:log-loaded"));
   }
 
   // -- Boxes that grow ----------------------------------------------------
@@ -2455,7 +2643,8 @@
   // the Fields chooser, never QSO by QSO. A field the operator always shows
   // stays on screen when cleared. A field left empty is not saved.
   const WIDE_FIELDS = new Set(["COMMENT", "NOTES", "ADDRESS", "QSLMSG", "NAME", "QTH"]);
-  function fieldBox(f, { pinned = false } = {}) {
+  const CALL_FIELDS = new Set(["CALL", "STATION_CALLSIGN", "OPERATOR", "OWNER_CALLSIGN", "CONTACTED_OP", "EQ_CALL"]);
+  function fieldBox(f, { pinned = false, derived = false } = {}) {
     const box = document.createElement("div");
     box.className = "field";
     box.dataset.type = f.type || "";
@@ -2471,6 +2660,12 @@
     adif.textContent = f.name.toUpperCase();
     const value = document.createElement("input");
     value.value = f.value;
+    if (derived) {
+      adif.textContent += " · from call";
+      value.className = "worked-out";
+      value.title = WORKED_OUT;
+      value.addEventListener("input", () => value.classList.toggle("worked-out", value.value === f.value));
+    }
     value.setAttribute("aria-label", fieldLabel(f.name));
     const remove = document.createElement("button");
     remove.type = "button";
@@ -2489,6 +2684,7 @@
     });
     head.append(label, adif, remove);
     box.append(head, value);
+    if (CALL_FIELDS.has(f.name.toUpperCase())) callBox(value);
     return box;
   }
 
@@ -2496,6 +2692,7 @@
 
   // The fields the operator always shows come first, in their order, empty or
   // not; then every other field the QSO has, so nothing it holds is hidden.
+  let asked = []; // fields to show for this QSO even if it lacks them
   function showFields(qso) {
     const typed = new Map(fieldBoxes()
       .filter((b) => current && current.id === qso.id)
@@ -2504,9 +2701,17 @@
     const pinned = detailFields();
     const boxes = pinned.map((name) => {
       const f = have.get(name) || { name, value: "", type: null };
-      return fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }, { pinned: true });
+      return fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }, { pinned: true, derived: workedOut(qso, name) });
     });
     const shown = new Set(pinned);
+    const lacking = asked.filter((name) => !shown.has(name) && !have.has(name));
+    if (lacking.length) {
+      const heading = document.createElement("h4");
+      heading.className = "field-group";
+      heading.textContent = "Missing";
+      const missing = lacking.map((name) => fieldBox({ name, value: typed.get(name) || "", type: null }));
+      boxes.unshift(heading, ...missing, Object.assign(document.createElement("h4"), { className: "field-group", textContent: "This QSO" }));
+    }
     const more = qso.fields.filter((f) => !shown.has(f.name.toUpperCase()));
     if (more.length) {
       const heading = document.createElement("h4");
@@ -2515,7 +2720,7 @@
       boxes.push(heading);
       for (const f of more) {
         const name = f.name.toUpperCase();
-        boxes.push(fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }));
+        boxes.push(fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }, { derived: workedOut(qso, name) }));
       }
     }
     $("#edit-fields").replaceChildren(...boxes);
@@ -2641,7 +2846,7 @@
     }
   }
 
-  async function openDetail(id) {
+  async function openDetail(id, ask = []) {
     let qso;
     let history;
     try {
@@ -2659,6 +2864,7 @@
       `by ${qso.operator} at ${qso.station}`;
     $("#edit-fields").replaceChildren();
     current = qso;
+    asked = ask;
     showFields(qso);
     $("#edit-note").value = "";
     setError("#edit", "");
@@ -2792,6 +2998,7 @@
     if (SOLO) {
       document.body.classList.add("solo");
       document.title = `${MODULES[SOLO]} · LabLog`;
+      if (SOLO === "map") buildAnotherMap();
     } else {
       buildPopOuts();
     }
@@ -2836,9 +3043,10 @@
     $("#arrange-reset").addEventListener("click", () => {
       // Columns and a QSO's fields have their own resets.
       // Panels go back to their places with the boxes.
-      // An overlay's own layout is its starting point (overlay.js).
+      // An overlay's own layout is its starting point (overlay.js). Asked
+      // for here, it is the operator's choice and is kept like any other.
       const base = normalize(overlayDefault || DEFAULT_LAYOUT);
-      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows };
+      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, overlay: layout.overlay, starting: false, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows, quickstart: layout.quickstart };
       applyLayout();
       saveLayout();
     });
@@ -2879,6 +3087,14 @@
     for (const type of ["input", "scroll", "keyup", "select"]) {
       callInput.addEventListener(type, () => showCallZeros(callInput));
     }
+    // The Engine is back: send what waited, and show the log as it now stands.
+    document.addEventListener("loglab:engine-back", async () => {
+      if (!session || $("#app").hidden) return;
+      if (layoutOwed) saveLayout();
+      await flushJournal();
+      loadLog();
+    });
+    for (const input of document.querySelectorAll("[data-call]")) callBox(input);
     $("#send-now").addEventListener("click", flushJournal);
     window.addEventListener("online", flushJournal);
     setInterval(flushJournal, RETRY_MS);
@@ -2984,11 +3200,17 @@
       const me = await api("GET", "/sessions/current");
       session = { ...session, permissions: me.permissions };
       showApp();
-    } catch {
+    } catch (e) {
       if (!$("#sign-in").hidden) return;
-      showSignIn();
+      // With no Engine to ask, whoever was signed in here goes on: the page
+      // shows this browser's copy, and QSOs wait in the journal. The Engine
+      // checks the session again before it takes any of them (Principle XXI).
+      const current = !session?.expires_at || Date.parse(session.expires_at) > Date.now();
+      if (e.status === 0 && current && Array.isArray(session?.permissions)) showApp();
+      else showSignIn();
     }
   }
 
+  Offline.connect({ api, session: () => session, layout: () => layout, journal: readJournal });
   start();
 })();

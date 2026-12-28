@@ -23,9 +23,14 @@ FIELDS: Final[Mapping[ZoneKind, str]] = {"cq": "CQZ", "itu": "ITUZ"}
 
 @dataclass(frozen=True)
 class ZoneTally:
-    """How many QSOs are in each zone, and how many name no zone."""
+    """How many QSOs are in each zone, and how many name no zone.
+
+    ``worked_out`` counts those in ``worked`` whose zone LabLog worked out from
+    the call (Principle XX).
+    """
 
     worked: dict[int, int]
+    worked_out: dict[int, int]
     unrecognized: dict[str, int]
     without_zone: int
 
@@ -39,15 +44,17 @@ def zone_for(kind: ZoneKind, value: str) -> int | None:
     return zone if 1 <= zone <= ZONES[kind] else None
 
 
-def tally_zones(kind: ZoneKind, values: Mapping[str, int]) -> ZoneTally:
-    """Tally zones from field values and how many QSOs carry each.
+def tally_zones(kind: ZoneKind, values: Mapping[tuple[str, ...], int]) -> ZoneTally:
+    """Tally zones from ``(zone, worked-out fields)`` values and how many QSOs carry each.
 
-    The empty string stands for QSOs with no zone.
+    The second value is ``APP_LOGLAB_FROM_CALL``. An empty zone stands for QSOs
+    with none.
     """
     worked: dict[int, int] = {}
+    worked_out: dict[int, int] = {}
     unrecognized: dict[str, int] = {}
     without = 0
-    for value, count in values.items():
+    for (value, from_call), count in values.items():
         if not value.strip():
             without += count
             continue
@@ -57,4 +64,6 @@ def tally_zones(kind: ZoneKind, values: Mapping[str, int]) -> ZoneTally:
             unrecognized[key] = unrecognized.get(key, 0) + count
         else:
             worked[zone] = worked.get(zone, 0) + count
-    return ZoneTally(worked, unrecognized, without)
+            if FIELDS[kind] in from_call.upper().split():
+                worked_out[zone] = worked_out.get(zone, 0) + count
+    return ZoneTally(worked, worked_out, unrecognized, without)
