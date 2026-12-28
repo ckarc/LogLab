@@ -303,9 +303,14 @@ own QSOs, or the whole log.
 - **ADIF** (.adi) holds every field of every QSO, for another logging
   program or as your own copy. Tick **Only the QSOs I made** to take home
   just yours after a club event.
-- **PDF** is a report to print or keep: the totals and score, QSOs per hour,
-  bands and modes, operators, and a map of the sections, zones or places
-  worked, then every QSO. It is made on your own LabLog, with no internet.
+- **PDF: the stats** is a report to print or share. It has the totals and
+  score, QSOs per hour, bands and modes, and a map of the sections, zones or
+  places worked. With more than one operator, a page of friendly competition
+  shows a leaderboard, how the lead changed, who was on when, and awards such
+  as the best hour, the longest run and the most new sections. On your own,
+  you get your personal bests instead.
+- **PDF: the log** lists every QSO in order, and marks the ones that don't
+  count and why. Both PDFs are made on your own LabLog, with no internet.
 - **Cabrillo** (.log) is the file a contest takes as your entry, so it is
   offered only for a contest operation. LabLog writes the exchange from the
   log and asks for the rest, like your power. Winter Field Day's score is

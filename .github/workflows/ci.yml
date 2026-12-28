@@ -78,7 +78,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     defaults:
       run:
@@ -152,6 +152,76 @@ jobs:
           path: agent/target/release/FlexTest.exe
           if-no-files-found: error
           retention-days: 30
+
+  # Whether this change touches the Agent, for agent-macos below.
+  changes:
+    name: What changed
+    runs-on: ubuntu-latest
+    outputs:
+      agent: ${{ steps.compare.outputs.agent }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Compare with what main had before
+        id: compare
+        env:
+          EVENT: ${{ github.event_name }}
+          BEFORE: ${{ github.event.before }}
+        run: |
+          # A pull request is checked out already merged into main, so its
+          # first parent is main without it. Anything that can't be compared,
+          # or a run started by hand, counts as touching the Agent.
+          case "$EVENT" in
+            pull_request) base=$(git rev-parse --verify --quiet 'HEAD^1^{commit}' || true) ;;
+            push) base=$(git rev-parse --verify --quiet "$BEFORE^{commit}" || true) ;;
+            *) base= ;;
+          esac
+          agent=true
+          if [ -n "$base" ] && git diff --quiet "$base" HEAD -- agent; then
+            agent=false
+          fi
+          echo "agent=$agent" >> "$GITHUB_OUTPUT"
+          echo "Touches the Agent: $agent" | tee -a "$GITHUB_STEP_SUMMARY"
+
+  # The Agent on a Mac, only when a change touches agent/: GitHub's Mac
+  # runners are scarce, and nothing outside agent/ goes into the Agent
+  # (CONSTITUTION.md, Merge gates). Its own job, not a matrix entry, so that
+  # when it is skipped it still reports under the name branch protection
+  # requires, and GitHub counts a skipped job as passed. If "What changed"
+  # fails, this runs.
+  agent-macos:
+    name: Agent (macos-latest)
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.agent != 'false' }}
+    runs-on: macos-latest
+    defaults:
+      run:
+        working-directory: agent
+    # The same checks as the agent job above; keep the two in step.
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The whole history: agent/build.rs counts the commits for the
+          # build number in the Agent's version.
+          fetch-depth: 0
+      - name: Install pinned toolchain (rust-toolchain.toml)
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2.9.2
+        with:
+          workspaces: agent
+      - name: Format check
+        run: cargo fmt --check
+      - name: Lint
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Build (warnings are errors)
+        run: cargo build --locked --all-targets
+      - name: Tests
+        run: cargo test --locked
+      - name: Run
+        run: cargo run --locked
 
   licenses:
     name: License check

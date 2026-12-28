@@ -175,7 +175,14 @@ from loglab_engine.reference.licenses import FCC_CREDIT, ISED_CREDIT
 from loglab_engine.reference.parks import PARKS_CREDIT, Park
 from loglab_engine.reference.refresh import Downloads, HttpDownloads, Refresher
 from loglab_engine.reference.worked import tally_grids, tally_parks
-from loglab_engine.report import Goal, Goals, ReportQso, Subject, write_report
+from loglab_engine.report import (
+    Goal,
+    Goals,
+    ReportQso,
+    Subject,
+    write_log_report,
+    write_stats_report,
+)
 from loglab_engine.rig import Radio, RigBoard, RigMode, RigState, adif_mode, band_for
 from loglab_engine.secure_address import SecureAddress
 from loglab_engine.serials import Event as SerialEvent
@@ -2058,6 +2065,12 @@ class ExportQuery(_Strict):
 
     operation: uuid.UUID | None = None
     mine: bool = False
+
+
+class PdfExportQuery(ExportQuery):
+    """Which QSOs, and which report of them: the ``stats``, or the ``log`` itself."""
+
+    report: Literal["stats", "log"] = "stats"
 
 
 _HeaderText = Annotated[str, StringConstraints(max_length=75, pattern=_PLAIN)]
@@ -5147,11 +5160,12 @@ def _sent_facts(op: Operation, found: Overlay | None) -> list[str]:
     response_class=Response,
     responses={200: {"content": {"application/pdf": {}}}},
 )
-def export_pdf(who: Signed, conn: Conn, query: Annotated[ExportQuery, Query()]) -> Response:
+def export_pdf(who: Signed, conn: Conn, query: Annotated[PdfExportQuery, Query()]) -> Response:
     """An operation, the operator's own QSOs, or the whole log as a report to print or keep.
 
-    It has the totals, charts and a map, then every QSO. Deleted QSOs are left
-    out. What counts and what is a dupe is as the operation's stats have it;
+    ``report=stats`` has the totals, charts, a map and how the operators
+    compare; ``report=log`` lists every QSO. Deleted QSOs are left out.
+    What counts and what is a dupe is as the operation's stats have it;
     outside an operation every QSO counts. With ``mine`` in an operation the
     team's QSOs still decide what is a dupe, and there is no score.
     """
@@ -5223,10 +5237,13 @@ def export_pdf(who: Signed, conn: Conn, query: Annotated[ExportQuery, Query()]) 
             station_call=op.station_call,
             goals=goals,
         )
-    name = " ".join(filter(None, (subject.call, subject.title, only if op else None)))
-    file_name = _file_name(f"{name} {now:%Y%m%d}", ".pdf")
+    whose = only if op is not None else None
+    name = " ".join(filter(None, (subject.call, subject.title, whose)))
+    file_name = _file_name(f"{name} {now:%Y%m%d} {query.report}", ".pdf")
     return Response(
-        write_report(subject, qsos, stats, now),
+        write_log_report(subject, qsos, stats.standings, now)
+        if query.report == "log"
+        else write_stats_report(subject, qsos, stats, now),
         media_type="application/pdf",
         headers={
             "Content-Disposition": f'attachment; filename="{file_name}"',

@@ -1,8 +1,8 @@
 // SPDX-FileCopyrightText: 2026 LabLog contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Export: an operation, your own QSOs, or the whole log as an ADIF file or a
-// PDF report, and a contest operation as the Cabrillo file its sponsor takes.
+// Export: an operation, your own QSOs, or the whole log as an ADIF file or
+// as PDF reports of the stats and the log, and a contest operation as the Cabrillo file its sponsor takes.
 // The Engine writes them all (Principle I); this asks for what the log doesn't hold, saves
 // the file on this computer, and lists the QSOs to look at first. Nothing is
 // sent to anyone.
@@ -100,8 +100,7 @@
     // Hidden boxes must not hold up the form.
     for (const input of cabrillo.querySelectorAll("input, select, textarea")) input.disabled = !contest;
     $("#export-plain").hidden = contest;
-    $("#export-pdf-about").hidden = format() !== "pdf";
-    $("#export-adif-about").hidden = format() !== "adif";
+    for (const kind of ["adif", "stats", "log"]) $(`#export-${kind}-about`).hidden = format() !== kind;
     $("#export-check").hidden = !contest;
     if (contest) showWhen();
   }
@@ -171,9 +170,10 @@
     const id = operationId();
     if (id) query.set("operation", id);
     if (form.what.value === "mine" || (id && form.mine.checked)) query.set("mine", "true");
-    const file = await LabLog.file(`/exports/${kind}?${query}`);
+    if (kind !== "adif") query.set("report", kind);
+    const file = await LabLog.file(`/exports/${kind === "adif" ? "adif" : "pdf"}?${query}`);
     const count = Number(file.headers.get("X-LabLog-QSOs"));
-    const name = /filename="([^"]+)"/.exec(file.headers.get("Content-Disposition") || "")?.[1] || (kind === "pdf" ? "log.pdf" : "log.adi");
+    const name = /filename="([^"]+)"/.exec(file.headers.get("Content-Disposition") || "")?.[1] || (kind === "adif" ? "log.adi" : `${kind}.pdf`);
     save(await file.blob(), name);
     result.textContent = `Saved ${plural(count, "QSO", "QSOs")} as ${name}.`;
     result.hidden = false;

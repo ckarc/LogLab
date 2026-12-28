@@ -180,10 +180,10 @@ def test_what_cannot_be_written_is_refused_with_why(
     assert not_contest.status_code == 409
 
 
-def test_an_operation_can_be_saved_as_a_pdf_report(
+def test_an_operation_can_be_saved_as_pdfs_of_the_stats_and_the_log(
     client: TestClient, k9ksu: dict[str, str]
 ) -> None:
-    """The report has the score, the exchange and every QSO, without deleted ones."""
+    """One has the score and the exchange, the other every QSO, without deleted ones."""
     op = _operation(client, k9ksu)
     _log(client, k9ksu, op, "W1AW")
     _log(client, k9ksu, op, "K1ABC")
@@ -194,9 +194,16 @@ def test_an_operation_can_be_saved_as_a_pdf_report(
     assert response.headers["Content-Type"] == "application/pdf"
     assert response.headers["X-LabLog-QSOs"] == "2"
     assert 'filename="W0CK-Winter-Field-Day-2027-' in response.headers["Content-Disposition"]
-    pieces = text(response.content)
-    assert {"W0CK", "Exchange sent: 2O KS", "4 points x 1", "W1AW", "K1ABC"} <= set(pieces)
+    assert response.headers["Content-Disposition"].endswith('-stats.pdf"')
+    assert {"W0CK", "Exchange sent: 2O KS", "4 points x 1"} <= set(text(response.content))
+    params = {"operation": op["id"], "report": "log"}
+    log = client.get("/api/v1/exports/pdf", headers=k9ksu, params=params)
+    assert log.headers["Content-Disposition"].endswith('-log.pdf"')
+    pieces = text(log.content)
+    assert {"W0CK", "W1AW", "K1ABC"} <= set(pieces)
     assert "K1GONE" not in pieces
+    params = {"report": "poster"}
+    assert client.get("/api/v1/exports/pdf", headers=k9ksu, params=params).status_code == 422
 
 
 def test_a_pdf_of_my_own_qsos_has_only_those(
@@ -207,7 +214,7 @@ def test_a_pdf_of_my_own_qsos_has_only_those(
     _log(client, k9ksu, op, "W1AW")
     _log(client, w0xyz, op, "W1AW", TIME_ON="184500")
     _log(client, w0xyz, op, "K1ABC", TIME_ON="185000")
-    params = {"operation": op["id"], "mine": "true"}
+    params = {"operation": op["id"], "mine": "true", "report": "log"}
     mine = client.get("/api/v1/exports/pdf", headers=w0xyz, params=params)
     assert mine.headers["X-LabLog-QSOs"] == "2"
     assert {"Only the QSOs W0XYZ made", "dupe"} <= set(text(mine.content))
