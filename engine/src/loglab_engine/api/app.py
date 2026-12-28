@@ -1955,9 +1955,10 @@ class StationHereOut(BaseModel):
 
 
 class SecureAddressOut(BaseModel):
-    """Whether this Engine also answers at ``https://``, and what a computer must trust for it."""
+    """Where LabLog answers at ``https://``, and what a computer must trust for it, if anything."""
 
     available: bool
+    url: str | None = None
     name: str | None = None
     fingerprint: str | None = None
 
@@ -2452,15 +2453,21 @@ def station_here(request: Request) -> StationHereOut:
 
 @api.get("/secure-address")
 def secure_address(request: Request) -> SecureAddressOut:
-    """Whether LabLog also answers at ``https://``, at this same address and port.
+    """Where LabLog answers at ``https://``.
 
-    No sign-in needed, like the certificate itself: a computer is set up to
-    reach the Engine this way before anyone signs in there (Principle XXI).
+    ``url`` is an address every computer trusts already. Without one, it is
+    this same address and port, once the computer trusts the certificate
+    ``name``. No sign-in needed, like the certificate itself: a computer
+    reaches the Engine this way before anyone signs in there (Principle XXI).
     """
+    url: str | None = request.app.state.secure_url
     secure: SecureAddress | None = request.app.state.secure
-    if secure is None:
-        return SecureAddressOut(available=False)
-    return SecureAddressOut(available=True, name=secure.name, fingerprint=secure.fingerprint)
+    return SecureAddressOut(
+        available=url is not None or secure is not None,
+        url=url,
+        name=secure.name if secure else None,
+        fingerprint=secure.fingerprint if secure else None,
+    )
 
 
 @api.get("/secure-address/certificate", response_class=Response)
@@ -6098,6 +6105,7 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     profile_network: Callable[[], NetworkSeen] = look_at_network,
     fieldlab: FieldLabBus | None = None,
     secure: SecureAddress | None = None,
+    secure_url: str | None = None,
 ) -> FastAPI:
     """The Engine's API and web client, using the PostgreSQL database ``database``.
 
@@ -6109,7 +6117,8 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     ``fieldlab`` is FieldLab's MQTT bus, when the Engine runs there: its GPS
     fix is the station's home, and its gateway holds large downloads on a
     metered link. ``secure`` is what computers must trust for ``https://``,
-    when the Engine answers there too.
+    when the Engine answers there too, and ``secure_url`` the ``https://``
+    address of a proxy in front of it that computers trust already.
     The QRZ logbook sender runs in the background once
     ``app.state.logbook.start()`` is called, the license lists are kept current
     once ``app.state.licenses.start()`` is, and kept QRZ.com profiles are
@@ -6131,6 +6140,7 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     app.state.lotw = LotwLink(LotwClient(lotw_transport))
     app.state.fieldlab = fieldlab
     app.state.secure = secure
+    app.state.secure_url = secure_url
     app.state.licenses = Refresher(
         database,
         license_downloads or HttpDownloads(f"LabLog/{__version__} ({SOURCE})"),

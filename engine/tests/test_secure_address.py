@@ -24,6 +24,7 @@ from fastapi.testclient import TestClient
 
 from loglab_engine import one_port
 from loglab_engine.api import create_app
+from loglab_engine.cli import engine
 from loglab_engine.one_port import http_and_https
 from loglab_engine.secure_address import (
     AUTHORITY_FILE,
@@ -245,6 +246,7 @@ def test_the_api_offers_the_certificate_without_signing_in(tmp_path: Path) -> No
     client = TestClient(create_app("", secure=secure))
     assert client.get("/api/v1/secure-address").json() == {
         "available": True,
+        "url": None,
         "name": secure.name,
         "fingerprint": secure.fingerprint,
     }
@@ -259,3 +261,22 @@ def test_an_engine_without_it_says_so() -> None:
     client = TestClient(create_app(""))
     assert client.get("/api/v1/secure-address").json()["available"] is False
     assert client.get("/api/v1/secure-address/certificate").status_code == 404
+
+
+def test_an_engine_behind_a_proxy_names_its_address() -> None:
+    """The page points there, with no certificate to install."""
+    client = TestClient(create_app("", secure_url="https://log.example.org"))
+    assert client.get("/api/v1/secure-address").json() == {
+        "available": True,
+        "url": "https://log.example.org",
+        "name": None,
+        "fingerprint": None,
+    }
+    assert client.get("/api/v1/secure-address/certificate").status_code == 404
+
+
+@pytest.mark.parametrize("url", ["http://log.example.org", "https://a.example/x", "javascript:1"])
+def test_only_a_bare_https_address_is_taken(url: str) -> None:
+    """The page sends people to it, so nothing else gets through."""
+    with pytest.raises(SystemExit):
+        engine.main(["serve", "--https-url", url])

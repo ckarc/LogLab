@@ -6,7 +6,8 @@
 // Engine answers there at the same address and port (GET
 // /api/v1/secure-address), with a certificate this computer has to be told
 // once to trust. Once it does, opening the http:// address goes to the
-// https:// one by itself.
+// https:// one by itself. Where the Engine names another https:// address,
+// one computers trust already (FieldLab's), this only points there.
 "use strict";
 
 (() => {
@@ -14,7 +15,10 @@
   const dialog = $("#secure-dialog");
   const TRY_MS = 5000;
   const secured = location.protocol === "https:";
-  const secureUrl = () => location.href.replace(/^http:/, "https:");
+  let elsewhere = null; // the https:// address the Engine named, if any
+  const secureUrl = () => (elsewhere
+    ? new URL(location.pathname + location.search + location.hash, elsewhere).href
+    : location.href.replace(/^http:/, "https:"));
   const problem = (text) => { $(".error", dialog).textContent = text; };
 
   // Whether this browser accepts the https:// address. It gives no reason when not.
@@ -43,10 +47,12 @@
 
   function show() {
     problem("");
-    $("#secure-steps").hidden = secured;
+    $("#secure-steps").hidden = secured || Boolean(elsewhere);
     $("#secure-try").hidden = secured;
     $("#secure-state").textContent = secured
-      ? "This computer is set up. LabLog opens here even while the server is down. Bookmark this address."
+      ? "LabLog is open at its secure address. It can be opened or reloaded here even while the server is down. Bookmark this address."
+      : elsewhere
+        ? `Open LabLog at ${elsewhere} instead, and bookmark it: there it can be opened or reloaded even while the server is down. There is nothing to install, and it needs no internet. You sign in there once more.`
       : "Set this computer up once, and LabLog can be opened or reloaded here even while the server is down. It needs no internet.";
     dialog.showModal();
   }
@@ -59,11 +65,13 @@
       return; // the Engine is out of reach: nothing to set up now
     }
     if (!state.available) return;
+    elsewhere = state.url;
+    if (elsewhere) $("#secure-try").textContent = "Open the secure address";
     $("#secure-name").textContent = state.name;
     $("#secure-fingerprint").textContent = state.fingerprint;
     $("#secure-open").hidden = false;
     // At 127.0.0.1 a browser already does all this over http.
-    if (window.isSecureContext || waiting()) return;
+    if (elsewhere || window.isSecureContext || waiting()) return;
     if (await trusted() && !waiting() && !typing()) location.replace(secureUrl());
   }
 
@@ -75,7 +83,7 @@
     problem("");
     if (waiting()) {
       problem("QSOs are still waiting to be logged at this address. Try again once they are.");
-    } else if (await trusted()) {
+    } else if (elsewhere || await trusted()) {
       location.assign(secureUrl());
     } else {
       problem("This browser doesn't trust the certificate yet. After installing it, close every browser window and try again.");
