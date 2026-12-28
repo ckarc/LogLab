@@ -52,6 +52,7 @@
   const MAP_LOOKS = ["dark", "light"];
   const WORLD_QSOS = 50; // how many of the latest QSOs the world map draws, until the operator chooses
   const MAX_WORLD_QSOS = 500;
+  const MAX_ARRANGEMENTS = 32; // how many overlays' arrangements are kept
   const LOG_ROWS = 10; // how many QSOs the Log shows before its bar, until the operator chooses
   const LOG_ROW_CHOICES = [3, 5, 10, 15, 20, 25, 30, 50];
   const MAX_LOG_ROWS = 100;
@@ -63,6 +64,8 @@
     detail: null,
     theme: "auto",
     operation: null,
+    overlay: null,
+    starting: true,
     by_overlay: {},
     world_qsos: WORLD_QSOS,
     map_tabs: {},
@@ -459,10 +462,15 @@
     const theme = saved && saved.theme in THEMES ? saved.theme : "auto";
     const op = saved && saved.operation;
     const operation = op && typeof op.id === "string" ? { id: op.id, gota: op.gota === true } : null;
+    // The overlay the boxes and tables above are arranged for, once known.
+    const overlay = saved && typeof saved.overlay === "string" && /^[a-z][a-z0-9-]{0,31}$/.test(saved.overlay) ? saved.overlay : null;
+    // Whether that is still a starting layout, never arranged by the operator.
+    const starting = Boolean(saved && saved.starting === true);
     // Each overlay's own arrangement, kept while another overlay is in use (overlay.js).
     const by_overlay = {};
     for (const [id, kept] of Object.entries((saved && saved.by_overlay) || {})) {
       if (!/^[a-z][a-z0-9-]{0,31}$/.test(id) || !kept || !Array.isArray(kept.modules)) continue;
+      if (Object.keys(by_overlay).length >= MAX_ARRANGEMENTS) break;
       const inner = normalize({ modules: kept.modules, tables: kept.tables });
       by_overlay[id] = { modules: inner.modules, tables: inner.tables };
     }
@@ -492,7 +500,7 @@
     const quickstart = !(saved && saved.quickstart === false);
     const rows = saved && Number(saved.log_rows);
     const log_rows = Number.isInteger(rows) && rows >= 1 && rows <= MAX_LOG_ROWS ? rows : LOG_ROWS;
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows, quickstart };
+    return { version: 1, modules, tables, panels, detail, theme, operation, overlay, starting, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows, quickstart };
   }
 
   function applyTheme(theme) {
@@ -562,6 +570,7 @@
   // Change part of the layout, show it, and save it (overlay.js).
   function useLayout(change) {
     layout = normalize({ ...layout, ...change });
+    if (change.starting) noteStarting();
     applyLayout();
     saveLayout();
     for (const table of Object.values(TABLES)) table.refresh();
@@ -772,7 +781,14 @@
     showBoxPicker();
   }
 
+  // A starting layout is the operator's own once they move, size, show or hide
+  // a box, or choose columns.
+  let startedAs = "";
+  const arrangedAs = () => JSON.stringify([layout.modules, Object.entries(layout.tables).map(([id, t]) => [id, t.columns])]);
+  function noteStarting() { startedAs = arrangedAs(); }
+
   function saveLayout() {
+    if (layout.starting && arrangedAs() !== startedAs) layout.starting = false;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
       if (!session) return;
@@ -822,6 +838,7 @@
     } catch {
       layout = { ...normalize(DEFAULT_LAYOUT), theme: rememberedTheme() }; // until the Engine answers
     }
+    noteStarting();
     applyTheme(layout.theme);
     applyLayout();
     for (const table of Object.values(TABLES)) table.refresh();
@@ -3026,9 +3043,10 @@
     $("#arrange-reset").addEventListener("click", () => {
       // Columns and a QSO's fields have their own resets.
       // Panels go back to their places with the boxes.
-      // An overlay's own layout is its starting point (overlay.js).
+      // An overlay's own layout is its starting point (overlay.js). Asked
+      // for here, it is the operator's choice and is kept like any other.
       const base = normalize(overlayDefault || DEFAULT_LAYOUT);
-      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows, quickstart: layout.quickstart };
+      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, overlay: layout.overlay, starting: false, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows, quickstart: layout.quickstart };
       applyLayout();
       saveLayout();
     });

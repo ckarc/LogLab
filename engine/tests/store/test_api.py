@@ -296,6 +296,8 @@ LAYOUT = {
     "detail": {"fields": ["CALL", "QSO_DATE", "NAME", "MY_GRIDSQUARE", "APP_LOGLAB_X"]},
     "theme": "dark",
     "operation": None,
+    "overlay": "wfd",
+    "starting": True,
     "by_overlay": {},
     "world_qsos": 120,
     "map_tabs": {
@@ -336,7 +338,13 @@ def test_a_layout_belongs_to_the_operator_wherever_they_sign_in(
     assert client.put("/api/v1/layout", headers=elsewhere, json=changed).status_code == 200
     assert client.get("/api/v1/layout", headers=k9ksu).json() == {
         "layout": {**changed, "tables": {}, "panels": {}, "detail": None, "theme": "auto"}
-        | {"operation": None, "by_overlay": {}, "world_qsos": 50}
+        | {
+            "operation": None,
+            "overlay": None,
+            "starting": False,
+            "by_overlay": {},
+            "world_qsos": 50,
+        }
         | {"map_tabs": {}, "map_look": "dark"}
         | {
             "bio_open": False,
@@ -531,6 +539,26 @@ def test_a_layout_keeps_each_overlays_arrangement(
     assert saved["by_overlay"]["arrl-fd"]["modules"][0]["side"] == "right"
     bad = {"modules": [{"id": "log"}], "by_overlay": {"Not An Id": kept}}
     assert client.put("/api/v1/layout", headers=k9ksu, json=bad).status_code == 422
+
+
+def test_an_arrangement_is_kept_for_every_overlay(
+    client: TestClient, k9ksu: dict[str, str]
+) -> None:
+    """An operator who has arranged the page in every overlay there is can still save it."""
+    boxes = ["entry", "profile", "map", "stats", "objectives", "onair", "journal", "log", "detail"]
+    kept = {
+        "modules": [
+            {"id": b, "width": "quarter", "side": "middle-right", "hidden": True} for b in boxes
+        ],
+        "tables": {
+            t: {"columns": [f"field:APP_LOGLAB_{n}" for n in range(12)]} for t in ("log", "profile")
+        },
+    }
+    layout = {**kept, "by_overlay": {f"contest-{n}": kept for n in range(32)}}
+    saved = client.put("/api/v1/layout", headers=k9ksu, json=layout)
+    assert saved.status_code == 200, saved.text
+    back = client.get("/api/v1/layout", headers=k9ksu).json()["layout"]
+    assert len(back["by_overlay"]) == 32
 
 
 def test_a_layout_saved_with_the_ft8_boxes_keeps_everything_else(

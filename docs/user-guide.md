@@ -74,7 +74,9 @@ maps, Operation stats and On air.
 ### Arranging the boxes
 
 The layout is yours. It is saved with your callsign, so it follows you to
-any computer you sign in on.
+any computer you sign in on. LabLog keeps one for each kind of operation: the
+next Winter Field Day opens the way you left the last one. The first time you
+use a kind of operation, the page stays the way you had it most recently.
 
 1. Open **Menu > Appearance and layout** and click **🔓 Unlock to move
    boxes**.
