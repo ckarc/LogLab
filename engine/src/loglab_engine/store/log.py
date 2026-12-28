@@ -27,6 +27,7 @@ from psycopg import errors
 from psycopg.types.json import Jsonb
 
 from loglab_engine.adif import AdifDocument, AdifModelError, Field, Header, Record
+from loglab_engine.reference.from_call import without_worked_out
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
@@ -231,6 +232,8 @@ class Worked:
     ``band`` is lower case and ``mode`` the ``SUBMODE`` when there is one
     (FT4 rather than MFSK), else the ``MODE``; ``state``, ``dxcc`` and
     ``country`` are the QSO's own fields, empty when it has none.
+    ``from_call`` names those LabLog worked out from the call
+    (``APP_LOGLAB_FROM_CALL``).
     """
 
     qso_start: datetime | None
@@ -239,6 +242,7 @@ class Worked:
     state: str
     dxcc: str
     country: str
+    from_call: str = ""
 
 
 @dataclass(frozen=True, slots=True)
@@ -598,10 +602,12 @@ class LogStore:
             return self.create_qso(record, actor=actor, qso_id=qso_id, note=note), True
         except QsoExistsError:
             first = self.history(qso_id)[0]
+            # What was worked out from the call may have changed since (a newer
+            # license or country list); what was entered decides.
             if first.action is not Action.CREATE or _encode_fields(
-                first.record.fields,
+                without_worked_out(first.record).fields,
                 "record",
-            ) != _encode_fields(record.fields, "record"):
+            ) != _encode_fields(without_worked_out(record).fields, "record"):
                 msg = f"a different QSO already has the ID {qso_id}"
                 raise QsoExistsError(msg) from None
             return self.current(qso_id), False
@@ -1088,7 +1094,8 @@ class LogStore:
                             v.mode, ''),
                    coalesce(upper(btrim(log.field_value(v.fields, 'STATE'))), ''),
                    coalesce(btrim(log.field_value(v.fields, 'DXCC')), ''),
-                   coalesce(upper(btrim(log.field_value(v.fields, 'COUNTRY'))), '')
+                   coalesce(upper(btrim(log.field_value(v.fields, 'COUNTRY'))), ''),
+                   coalesce(upper(btrim(log.field_value(v.fields, 'APP_LOGLAB_FROM_CALL'))), '')
             FROM log.qso q
             JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
             JOIN log.changeset c ON c.id = v.changeset_id

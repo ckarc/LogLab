@@ -161,6 +161,7 @@ def test_a_logged_qso_goes_to_the_operators_qrz_logbook(
     (sent,) = qrz.books[KEY].values()
     assert sent["CALL"] == "W1AW"
     assert sent["STATION_CALLSIGN"] == "K9KSU"
+    assert not {"DXCC", "CQZ", "APP_LOGLAB_FROM_CALL"} & set(sent)  # worked out here, not logged
     assert _status(client, k9ksu) | {"message": ""} == {
         "book_call": "K9KSU",
         "sent": 1,

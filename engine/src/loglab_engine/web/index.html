@@ -19,6 +19,7 @@
   <link rel="stylesheet" href="/static/parks.css">
   <link rel="stylesheet" href="/static/picklist.css">
   <link rel="stylesheet" href="/static/navigator.css">
+  <link rel="stylesheet" href="/static/place.css">
   <link rel="stylesheet" href="/static/radio.css">
   <link rel="stylesheet" href="/static/agents.css">
   <link rel="stylesheet" href="/static/lab-stock.css">
@@ -41,6 +42,7 @@
   <script src="/static/objectives.js" defer></script>
   <script src="/static/radio.js" defer></script>
   <script src="/static/keyed.js" defer></script>
+  <script src="/static/place.js" defer></script>
   <script src="/static/agents.js" defer></script>
   <script src="/static/lab-stock.js" defer></script>
   <script src="/static/lab-profiles.js" defer></script>
@@ -92,7 +94,7 @@
         <h2><span id="entry-title">New QSO <span class="hint">all times UTC</span></span><span id="revise-what" aria-live="polite"></span> <span class="qso-nav"><button type="button" id="nav-older" class="small secondary" aria-label="Back to your last QSO, to fix it">◀</button><button type="button" id="nav-newer" class="small secondary" aria-label="Forward, and back to New QSO">▶</button></span> <span id="radio-label" class="radio-label" hidden></span></h2>
         <form id="entry" autocomplete="off">
           <div class="grid">
-            <label class="wide">Call <span class="zero-field"><input name="CALL" required maxlength="20" autocapitalize="characters" spellcheck="false"><span class="zero-mirror" aria-hidden="true"></span></span></label>
+            <label class="wide">Call <span class="zero-field"><input name="CALL" required maxlength="20" autocapitalize="characters" spellcheck="false"><span class="zero-mirror" aria-hidden="true"></span></span><span id="call-place" class="call-place hint" aria-live="polite"></span></label>
             <label>Date (UTC) <input name="QSO_DATE" type="date" required></label>
             <label>Time (UTC) <span class="row"><input name="TIME_ON" required maxlength="5" inputmode="numeric" pattern="([01][0-9]|2[0-3]):?[0-5][0-9]" placeholder="HHMM" title="24-hour UTC time, like 1805"><button type="button" id="now" class="link" tabindex="-1" title="Fill in the current UTC date and time">Now</button></span></label>
             <label>Band <select name="BAND" required></select></label>

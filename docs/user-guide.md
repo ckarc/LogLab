@@ -170,6 +170,27 @@ mouse.
 If you close the page with a contact half typed, or a change not saved, your
 browser asks first.
 
+### Country and zones
+
+As you type a call, a line under it shows its country, CQ zone and ITU zone,
+like "Federal Republic of Germany · CQ 14 · ITU 28 · from the call". LabLog
+works them out itself, with no internet, and adds them to the QSO when you
+store it, whether you typed it or a program such as WSJT-X sent it.
+
+- For US and Canadian calls it uses the state on the QSO or the license, not
+  just the number in the call: K9KSU is in Kansas, so ITU zone 7, not 8. A
+  zone it can't be sure of is left empty.
+- They are worked out, not heard, and LabLog always says so: they are in
+  slanted grey text in the Log and in a QSO's details. Type over one and it
+  becomes yours. Fix a wrong call and they are worked out again.
+- In **CQ WW and IARU HF** the zone is what the other station sends you.
+  There LabLog never logs its own guess: it offers the zone in its box as not
+  heard yet, and you confirm it or type what you heard.
+- QSOs already in the log, and QSOs from an imported file, are left as they are.
+
+The country list is Jim Reisert AD1C's Country Files
+(country-files.com). It comes with LabLog and is renewed with LabLog updates.
+
 ## Station profile
 
 As you type a call, the **Station profile** box shows who it is:
@@ -305,8 +326,8 @@ your QSOs today, this week and this year (UTC; weeks start Monday), all
 time, the US states and the countries you've worked. Open its bar for bands
 and modes, the states (and, near the end, the ones you still need) and the
 countries. States and countries come from each QSO's State, DXCC and Country
-as logged; a QSO that names no country isn't counted, since LabLog doesn't
-guess a country from the call.
+fields. Where LabLog worked the country out from the call, the box says for
+how many QSOs; a QSO that names no country isn't counted.
 
 If you don't see it, turn it on under **Menu > Appearance and layout >
 Choose which boxes show**.

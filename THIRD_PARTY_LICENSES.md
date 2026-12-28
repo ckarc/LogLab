@@ -93,6 +93,7 @@ a permissive BSD-style license), which LabLog does not ship.
 | [@ham2k/lib-arrl-data](https://github.com/ham2k/ham-js-libs) 1.2.0 | The ARRL and RAC section list, and which county is in which section (`engine/tools/ham2k/`, with its license) | MIT |
 
 | [TrustedQSL](https://sourceforge.net/p/trustedqsl/tqsl/) configuration 11.34 (`src/config.xml`) | Which LoTW mode each ADIF mode is sent as, band and DXCC entity names, US states and counties and Canadian provinces with their zones (`engine/src/loglab_engine/lotw/tqsl-tables.json`, built by `engine/tools/build_lotw_tables.py`; the license is kept in `engine/tools/trustedqsl/LICENSE.txt`) | TrustedQSL license (BSD-style) |
+| [Amateur Radio Country Files](https://www.country-files.com) CTY-3641, 2026-12-24 (`cty_wt.dat`), by Jim Reisert, AD1C | The country and the CQ and ITU zones of each callsign prefix (`engine/src/loglab_engine/reference/countries.json`, built by `engine/tools/build_country_file.py`; the license is kept in `engine/tools/country-files/LICENSE`) | MIT |
 
 TrustedQSL is Copyright (C) 2001-2015 American Radio Relay League, Inc.,
 portions (C) 2003-2026 The TrustedQSL Developers, under a BSD-style license

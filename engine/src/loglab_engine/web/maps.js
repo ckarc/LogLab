@@ -690,8 +690,13 @@
     showLegend([{ kind: "worked", text: "worked: brighter, more QSOs" }, { kind: "needed", text: "still needed" }]);
     info.textContent = "Tap a zone for its name and QSO count.";
     // Values that name no zone, like an IARU HQ station's society: logged, not on the map.
-    note.hidden = !result.unrecognized.length;
-    note.textContent = `Also logged, not a zone: ${result.unrecognized.map((u) => `${u.value} (${u.qsos})`).join(", ")}`;
+    // Zones LabLog worked out from the call are counted, and said to be (Principle XX).
+    const derived = result.zones.reduce((n, z) => n + z.worked_out, 0);
+    note.textContent = [
+      derived ? `For ${plural(derived, "QSO")}, LabLog worked the zone out from the call.` : "",
+      result.unrecognized.length ? `Also logged, not a zone: ${result.unrecognized.map((u) => `${u.value} (${u.qsos})`).join(", ")}` : "",
+    ].filter(Boolean).join(" ");
+    note.hidden = !note.textContent;
     const names = new Map(shapes.shapes.map((s) => [s.zone, s.name]));
     showMissing(result.zones.filter((z) => z.qsos === 0).map((z) => ({ text: String(z.zone), title: names.get(z.zone) || "" })), "zone");
   }

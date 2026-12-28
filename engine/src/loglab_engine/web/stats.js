@@ -208,12 +208,16 @@
     if (p.countries.length) {
       const table = el("table", { className: "stat-table" });
       table.append(el("thead", {}, el("tr", {}, el("th", { textContent: "Country" }), el("th", { textContent: "QSOs" }))));
-      table.append(el("tbody", {}, ...p.countries.map((c) => el("tr", { title: c.dxcc === null ? "Not on the DXCC list: counted as the log names it" : `DXCC entity ${c.dxcc}` },
+      table.append(el("tbody", {}, ...p.countries.map((c) => el("tr", { title: `${c.dxcc === null ? "Not on the DXCC list: counted as the log names it" : `DXCC entity ${c.dxcc}`}${c.worked_out ? `; ${c.worked_out} of ${c.qsos} worked out from the call` : ""}` },
         el("td", { textContent: c.name }), el("td", { textContent: String(c.qsos) })))));
       part.append(el("div", { className: "table-wrap stat-scroll" }, table));
     }
     if (p.no_country) {
-      part.append(el("p", { className: "hint", textContent: `${plural(p.no_country, "QSO")} name no country, so they are not counted here. LabLog doesn't guess a country from the call.` }));
+      part.append(el("p", { className: "hint", textContent: `${plural(p.no_country, "QSO")} name no country, so they are not counted here.` }));
+    }
+    const derived = p.countries.reduce((n, c) => n + c.worked_out, 0);
+    if (derived) {
+      part.append(el("p", { className: "hint", textContent: `For ${plural(derived, "QSO")}, LabLog worked the country out from the call.` }));
     }
     return part;
   }
@@ -227,7 +231,7 @@
       tile("This year", p.year, "Your QSOs since 0000Z on 1 January"),
       tile("All time", p.total, p.last_qso ? `Every QSO you made; the latest at ${p.last_qso.slice(0, 10)} ${hhmm(p.last_qso)}` : "Every QSO you made"),
       tile("States", `${p.states.length}/${p.states_total}`, "US states worked, from each QSO's State as logged"),
-      tile("Countries", p.countries.length, "Countries worked, from each QSO's DXCC entity or Country as logged"),
+      tile("Countries", p.countries.length, "Countries worked, from each QSO's DXCC entity or Country, as logged or worked out from the call"),
     );
     const parts = [row];
     if (!p.total) parts.push(el("p", { className: "hint", textContent: "Your stats start with your first QSO." }));
