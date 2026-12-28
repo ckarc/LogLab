@@ -13,6 +13,7 @@ from fastapi.testclient import TestClient
 from loglab_engine.adif import parse_adi
 from loglab_engine.api import create_app
 from loglab_engine.store import IdentityStore, LogStore, Permission
+from tests.report.reading import text
 
 from .conftest import ADMIN_SECRET, VISITOR_SECRET, conninfo
 
@@ -179,9 +180,49 @@ def test_what_cannot_be_written_is_refused_with_why(
     assert not_contest.status_code == 409
 
 
+def test_an_operation_can_be_saved_as_a_pdf_report(
+    client: TestClient, k9ksu: dict[str, str]
+) -> None:
+    """The report has the score, the exchange and every QSO, without deleted ones."""
+    op = _operation(client, k9ksu)
+    _log(client, k9ksu, op, "W1AW")
+    _log(client, k9ksu, op, "K1ABC")
+    gone = _log(client, k9ksu, op, "K1GONE")
+    assert client.post(f"/api/v1/qsos/{gone}/delete", headers=k9ksu, json={}).is_success
+    response = client.get("/api/v1/exports/pdf", headers=k9ksu, params={"operation": op["id"]})
+    assert response.status_code == 200
+    assert response.headers["Content-Type"] == "application/pdf"
+    assert response.headers["X-LabLog-QSOs"] == "2"
+    assert 'filename="W0CK-Winter-Field-Day-2027-' in response.headers["Content-Disposition"]
+    pieces = text(response.content)
+    assert {"W0CK", "Exchange sent: 2O KS", "4 points x 1", "W1AW", "K1ABC"} <= set(pieces)
+    assert "K1GONE" not in pieces
+
+
+def test_a_pdf_of_my_own_qsos_has_only_those(
+    client: TestClient, k9ksu: dict[str, str], w0xyz: dict[str, str]
+) -> None:
+    """In an operation or from the whole log; a teammate's earlier contact makes mine a dupe."""
+    op = _operation(client, k9ksu)
+    _log(client, k9ksu, op, "W1AW")
+    _log(client, w0xyz, op, "W1AW", TIME_ON="184500")
+    _log(client, w0xyz, op, "K1ABC", TIME_ON="185000")
+    params = {"operation": op["id"], "mine": "true"}
+    mine = client.get("/api/v1/exports/pdf", headers=w0xyz, params=params)
+    assert mine.headers["X-LabLog-QSOs"] == "2"
+    assert {"Only the QSOs W0XYZ made", "dupe"} <= set(text(mine.content))
+    all_mine = client.get("/api/v1/exports/pdf", headers=w0xyz, params={"mine": "true"})
+    assert "W0XYZ's QSOs" in text(all_mine.content)
+    assert all_mine.headers["X-LabLog-QSOs"] == "2"
+    everything = client.get("/api/v1/exports/pdf", headers=w0xyz)
+    assert everything.headers["X-LabLog-QSOs"] == "3"
+    assert "The whole log" in text(everything.content)
+
+
 def test_exports_need_a_sign_in(client: TestClient, k9ksu: dict[str, str]) -> None:
     """Nobody takes the log without signing in (Principle XXI)."""
     op = _operation(client, k9ksu)
     assert client.get("/api/v1/exports/adif").status_code == 401
+    assert client.get("/api/v1/exports/pdf").status_code == 401
     assert client.get(f"/api/v1/operations/{op['id']}/cabrillo").status_code == 401
     assert client.post(f"/api/v1/operations/{op['id']}/cabrillo", json={}).status_code == 401

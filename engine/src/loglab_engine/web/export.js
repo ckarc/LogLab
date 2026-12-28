@@ -1,9 +1,9 @@
 // SPDX-FileCopyrightText: 2026 LabLog contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Export: an operation, your own QSOs, or the whole log as an ADIF file, and
-// a contest operation as the Cabrillo file its sponsor takes. The Engine
-// writes both (Principle I); this asks for what the log doesn't hold, saves
+// Export: an operation, your own QSOs, or the whole log as an ADIF file or a
+// PDF report, and a contest operation as the Cabrillo file its sponsor takes.
+// The Engine writes them all (Principle I); this asks for what the log doesn't hold, saves
 // the file on this computer, and lists the QSOs to look at first. Nothing is
 // sent to anyone.
 "use strict";
@@ -26,7 +26,7 @@
   const plural = (n, one, many) => `${n} ${n === 1 ? one : many}`;
   const element = (tag, props = {}) => Object.assign(document.createElement(tag), props);
   const operationId = () => (/^(mine|all)$/.test(form.what.value) ? null : form.what.value);
-  const format = () => (asks ? form.format.value : "adif");
+  const format = () => form.format.value;
 
   function clearResult() {
     problem("");
@@ -82,8 +82,12 @@
     }
     if (turn !== asked) return;
     const same = asks && found && asks.operation === found.operation;
+    const contestBefore = Boolean(asks);
     asks = found;
-    $("#export-formats").hidden = !asks;
+    $("#export-contest-row").hidden = !asks;
+    // A contest starts on its entry file; nothing else has one.
+    if (asks && !contestBefore && format() === "adif") form.format.value = "cabrillo";
+    if (!asks && format() === "cabrillo") form.format.value = "adif";
     $("#export-mine-row").hidden = !id;
     if (asks && !same) draw();
     else if (asks) form.claimed_score.value ||= asks.claimed_score ?? "";
@@ -95,7 +99,9 @@
     cabrillo.hidden = !contest;
     // Hidden boxes must not hold up the form.
     for (const input of cabrillo.querySelectorAll("input, select, textarea")) input.disabled = !contest;
-    $("#export-adif").hidden = contest;
+    $("#export-plain").hidden = contest;
+    $("#export-pdf-about").hidden = format() !== "pdf";
+    $("#export-adif-about").hidden = format() !== "adif";
     $("#export-check").hidden = !contest;
     if (contest) showWhen();
   }
@@ -160,14 +166,14 @@
 
   // -- The files ---------------------------------------------------------------
 
-  async function adif() {
+  async function whole(kind) {
     const query = new URLSearchParams();
     const id = operationId();
     if (id) query.set("operation", id);
     if (form.what.value === "mine" || (id && form.mine.checked)) query.set("mine", "true");
-    const file = await LabLog.file(`/exports/adif?${query}`);
+    const file = await LabLog.file(`/exports/${kind}?${query}`);
     const count = Number(file.headers.get("X-LabLog-QSOs"));
-    const name = /filename="([^"]+)"/.exec(file.headers.get("Content-Disposition") || "")?.[1] || "log.adi";
+    const name = /filename="([^"]+)"/.exec(file.headers.get("Content-Disposition") || "")?.[1] || (kind === "pdf" ? "log.pdf" : "log.adi");
     save(await file.blob(), name);
     result.textContent = `Saved ${plural(count, "QSO", "QSOs")} as ${name}.`;
     result.hidden = false;
@@ -218,7 +224,7 @@
     for (const b of buttons) b.disabled = true;
     try {
       if (format() === "cabrillo") await contest(event.submitter !== $("#export-check"));
-      else await adif();
+      else await whole(format());
     } catch (e) {
       problem(e.message);
     } finally {

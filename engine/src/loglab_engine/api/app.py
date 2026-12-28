@@ -150,6 +150,7 @@ from loglab_engine.reference.licenses import FCC_CREDIT, ISED_CREDIT
 from loglab_engine.reference.parks import PARKS_CREDIT, Park
 from loglab_engine.reference.refresh import Downloads, HttpDownloads, Refresher
 from loglab_engine.reference.worked import tally_grids, tally_parks
+from loglab_engine.report import Goal, Goals, ReportQso, Subject, write_report
 from loglab_engine.rig import Radio, RigBoard, RigMode, RigState, adif_mode, band_for
 from loglab_engine.serials import Event as SerialEvent
 from loglab_engine.serials import (
@@ -1097,6 +1098,8 @@ class QsoChange(_Strict):
     note: Note | None = None
 
 
+# The most QSOs one PDF report lists: about two thousand pages.
+MAX_REPORT: Final = 100_000
 MAX_PATHS: Final = 500  # the most QSOs the world map draws
 ModuleId = Literal[
     "entry",
@@ -1872,8 +1875,8 @@ class AdifImportOut(BaseModel):
     warnings: list[str]
 
 
-class AdifExportQuery(_Strict):
-    """Which QSOs an ADIF file holds: an ``operation``'s, the operator's own (``mine``), or all."""
+class ExportQuery(_Strict):
+    """Which QSOs an exported file holds: an ``operation``'s, your own (``mine``), or all."""
 
     model_config = ConfigDict(extra="forbid", strict=False, frozen=True)
 
@@ -4671,7 +4674,7 @@ def _file_name(text: str, ending: str) -> str:
     response_class=Response,
     responses={200: {"content": {"text/plain": {}}}},
 )
-def export_adif(who: Signed, conn: Conn, query: Annotated[AdifExportQuery, Query()]) -> Response:
+def export_adif(who: Signed, conn: Conn, query: Annotated[ExportQuery, Query()]) -> Response:
     """The log, one operation, or the operator's own QSOs as an ADIF (.adi) file.
 
     Every field of every QSO is written as the log holds it (Principle IV);
@@ -4696,6 +4699,113 @@ def export_adif(who: Signed, conn: Conn, query: Annotated[AdifExportQuery, Query
         headers={
             "Content-Disposition": f'attachment; filename="{file_name}"',
             "X-LabLog-QSOs": str(len(document.records)),
+        },
+    )
+
+
+def _sent_facts(op: Operation, found: Overlay | None) -> list[str]:
+    """What an operation's report says under its title."""
+    facts: list[str] = []
+    if found is not None and found.name.casefold() not in op.name.casefold():
+        facts.append(found.name)
+    keys = [p.key for p in found.exchange.sent] if found is not None and found.exchange else []
+    sent = " ".join(op.sent[k] for k in keys if op.sent.get(k))
+    if sent:
+        facts.append(f"Exchange sent: {sent}")
+    if op.gota_call:
+        facts.append(f"GOTA station: {op.gota_call}")
+    return facts
+
+
+@api.get(
+    "/exports/pdf",
+    response_class=Response,
+    responses={200: {"content": {"application/pdf": {}}}},
+)
+def export_pdf(who: Signed, conn: Conn, query: Annotated[ExportQuery, Query()]) -> Response:
+    """An operation, the operator's own QSOs, or the whole log as a report to print or keep.
+
+    It has the totals, charts and a map, then every QSO. Deleted QSOs are left
+    out. What counts and what is a dupe is as the operation's stats have it;
+    outside an operation every QSO counts. With ``mine`` in an operation the
+    team's QSOs still decide what is a dupe, and there is no score.
+    """
+    _require(conn, who, Permission.VIEW)
+    now = datetime.now(UTC)
+    only = who.operator if query.mine else None
+    log = LogStore(conn)
+    op = found = None
+    if query.operation is not None:
+        op = OperationStore(conn).get(query.operation)
+        found = _find(conn, op.overlay, include_retired=True)
+        versions = log.operation_qsos(op.id)
+    else:
+        versions = log.find(QsoFilter(operator=only), limit=MAX_REPORT, sort="qso_start")
+        if len(versions) == MAX_REPORT:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"the log is too long for one PDF ({MAX_REPORT:,} QSOs or more);"
+                " export an operation, or use ADIF",
+            )
+    qsos = [
+        ReportQso(
+            _fields_of(v.record),
+            v.qso_start,
+            v.operator,
+            station=record_place(v.record, mine=True),
+            other=record_place(v.record),
+        )
+        for v in versions
+    ]
+    stats = operation_stats(
+        found,
+        [Logged(q.fields, q.qso_start, q.operator) for q in qsos],
+        starts_at=op.starts_at if op is not None else None,
+        ends_at=op.ends_at if op is not None else None,
+        now=now,
+        bands=op.bands if op is not None else None,
+        modes=op.modes if op is not None else None,
+        only=only,
+    )
+    if only is not None:
+        qsos = [q for q in qsos if q.made_by == only.strip().upper()]
+    if op is None:
+        subject = Subject(
+            title=f"{only}'s QSOs" if only is not None else "The whole log",
+            call=only or "",
+        )
+    else:
+        facts = _sent_facts(op, found)
+        goals = None
+        if only is not None:
+            facts.insert(0, f"Only the QSOs {only} made")
+        elif found is not None and found.objectives:
+            score = _objectives_out(conn, who, op)
+            goals = Goals(
+                points=score.points,
+                multiplier=score.om + 1,
+                score=score.score,
+                all=tuple(Goal(o.name, o.multiplier, o.earned) for o in score.objectives),
+            )
+        subject = Subject(
+            title=op.name,
+            call=op.station_call,
+            facts=tuple(facts),
+            overlay=found,
+            starts_at=op.starts_at,
+            ends_at=op.ends_at,
+            practice=op.practice,
+            station_call=op.station_call,
+            goals=goals,
+        )
+    name = " ".join(filter(None, (subject.call, subject.title, only if op else None)))
+    file_name = _file_name(f"{name} {now:%Y%m%d}", ".pdf")
+    return Response(
+        write_report(subject, qsos, stats, now),
+        media_type="application/pdf",
+        headers={
+            "Content-Disposition": f'attachment; filename="{file_name}"',
+            "X-LabLog-QSOs": str(len(qsos)),
         },
     )
 

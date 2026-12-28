@@ -347,7 +347,7 @@
           <button type="button" id="op-new" class="link">Set up an operation</button>
           <button type="button" id="op-edit" class="link" hidden>Change or end this operation</button>
           <button type="button" id="import-open" class="link">Import an ADIF file</button>
-          <button type="button" id="export-open" class="link">Export the log (ADIF or Cabrillo)</button>
+          <button type="button" id="export-open" class="link">Export the log (PDF, ADIF, Cabrillo)</button>
         </div>
         <details id="op-ended" hidden>
           <summary>Ended operations</summary>
@@ -465,13 +465,15 @@
     <h2 id="export-title">Export</h2>
     <form id="export-form" autocomplete="off">
       <label>What to export <select name="what"></select></label>
-      <fieldset id="export-formats" class="export-formats" hidden>
+      <fieldset id="export-formats" class="export-formats">
         <legend>File</legend>
-        <label class="inline"><input type="radio" name="format" value="cabrillo" checked> Cabrillo: the contest entry file</label>
-        <label class="inline"><input type="radio" name="format" value="adif"> ADIF: for other logging programs</label>
+        <label class="inline" id="export-contest-row" hidden><input type="radio" name="format" value="cabrillo"> Cabrillo: the contest entry file</label>
+        <label class="inline"><input type="radio" name="format" value="adif" checked> ADIF: for other logging programs</label>
+        <label class="inline"><input type="radio" name="format" value="pdf"> PDF: a report to print or keep</label>
       </fieldset>
-      <div id="export-adif">
-        <p class="hint">An ADIF file (.adi) holds every field of every QSO, for another logging program or as your own copy. Deleted QSOs are left out.</p>
+      <div id="export-plain">
+        <p class="hint" id="export-pdf-about" hidden>The PDF starts with the totals, charts and a map, then lists every QSO. Deleted QSOs are left out.</p>
+        <p class="hint" id="export-adif-about">An ADIF file (.adi) holds every field of every QSO, for another logging program or as your own copy. Deleted QSOs are left out.</p>
         <label class="inline" id="export-mine-row" hidden><input type="checkbox" name="mine"> Only the QSOs I made</label>
       </div>
       <div id="export-cabrillo" hidden>
