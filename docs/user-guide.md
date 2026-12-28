@@ -364,9 +364,10 @@ Each overlay shows the maps its rules count:
   **Last N QSOs** (50 to start). A QSO needs a grid square to be drawn.
 
 Tap a section, zone or path for details. Grab the map and drag to
-move it. The scroll wheel, a two-finger pinch, or the **+** and **−** buttons
-zoom; **Whole map** puts it all back. With a finger, drag sideways to grab the
-whole map (up and down scrolls the page); zoomed in, drag any way.
+move it. A two-finger pinch, Ctrl and the scroll wheel, or the **+** and
+**−** buttons zoom it; a plain scroll moves the page as usual. **Whole map**
+puts it all back. With a finger, drag sideways to grab the whole map (up and
+down scrolls the page); zoomed in, drag any way.
 
 ![The Field Day section map](images/guide/map.webp)
 

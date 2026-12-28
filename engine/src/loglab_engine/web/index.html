@@ -221,8 +221,8 @@
             <button type="button" class="small secondary" data-look="dark" aria-pressed="true">Dark</button>
             <button type="button" class="small secondary" data-look="light" aria-pressed="false">Light</button>
           </span>
-          <button type="button" id="map-out" class="small secondary" aria-label="Zoom out" title="Zoom out (or wheel down over the map)">−</button>
-          <button type="button" id="map-in" class="small secondary" aria-label="Zoom in" title="Zoom in (or wheel up over the map)">+</button>
+          <button type="button" id="map-out" class="small secondary" aria-label="Zoom out" title="Zoom out (or pinch, or Ctrl and wheel down, over the map)">−</button>
+          <button type="button" id="map-in" class="small secondary" aria-label="Zoom in" title="Zoom in (or pinch, or Ctrl and wheel up, over the map)">+</button>
           <button type="button" id="map-fit" class="small secondary" title="Back to the whole map">Whole map</button>
         </div>
         <div class="panels" data-panels="map">
@@ -231,7 +231,7 @@
               <div class="map-frame" id="map-frame">
                 <svg id="map-svg" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Map"></svg>
                 <div class="map-legend" id="map-legend"></div>
-                <div class="map-hint" id="map-hint" aria-hidden="true">Drag to move · wheel or pinch to zoom</div>
+                <div class="map-hint" id="map-hint" aria-hidden="true">Drag to move · pinch or Ctrl + scroll to zoom</div>
               </div>
               <p id="map-info" class="hint" aria-live="polite"></p>
               <p id="map-note" class="hint" hidden></p>
