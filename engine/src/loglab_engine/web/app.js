@@ -1373,15 +1373,33 @@
   // A box in a window of its own, to drag onto a second screen. Where the
   // browser can tell (Chrome, at http://127.0.0.1 or over HTTPS), and the
   // operator allows it, the window opens on the other screen by itself.
-  function popOut(id) {
-    const win = window.open(`/?module=${id}`, `loglab-${id}`, "popup,width=1200,height=820");
-    if (!win || !("getScreenDetails" in window)) return;
+  // The Map box may have several windows, each with its own map (`tab`).
+  function popOut(id, tab = null) {
+    const already = id === "map" ? mapWindows.size : 0;
+    const url = tab ? `/?module=${id}&tab=${tab}` : `/?module=${id}`;
+    const name = id === "map" ? `loglab-map-${newId()}` : `loglab-${id}`;
+    const offset = already ? `,left=${80 * already},top=${60 * already}` : "";
+    const win = window.open(url, name, `popup,width=1200,height=820${offset}`);
+    // From a window already popped out, the other screen may be the workspace's.
+    if (!win || SOLO || !("getScreenDetails" in window)) return;
     window.getScreenDetails().then((screens) => {
-      const other = screens.screens.find((s) => s !== screens.currentScreen);
+      // Each further map goes to a further screen; with none left, it stays
+      // where it opened rather than cover a map already out.
+      const other = screens.screens.filter((s) => s !== screens.currentScreen)[already];
       if (!other) return;
       win.moveTo(other.availLeft, other.availTop);
       win.resizeTo(other.availWidth, other.availHeight);
     }).catch(() => { /* not allowed: the operator drags it over */ });
+  }
+
+  // Another map in a window of its own, beside those already out: first the
+  // one this operation uses, then the others in the order of the tabs.
+  function popOutAnotherMap() {
+    const out = new Set([...mapWindows.values()].map((w) => w.tab));
+    if (SOLO === "map") out.add(moduleEl("map").dataset.tab);
+    const start = $("#map .map-tabs .start");
+    const order = [...(start ? [start.dataset.tab] : []), ...MAP_TABS];
+    popOut("map", order.find((tab) => !out.has(tab)) || order[0]);
   }
 
   // -- Which boxes show: a list in the Menu, beside Unlock ----------------
@@ -1444,61 +1462,123 @@
   // The window says it is open every second, and that it has closed when it
   // does; this page leaves the box out while it hears from it. Nothing is
   // saved: closing the window, or losing it, brings the box back here.
+  // The Map box may be out in several windows at once, each saying which map
+  // it shows; it comes back here when the last of them closes.
   const ELSEWHERE_MS = 3500;
+  // Every window holds a connection open (live.js) and a browser allows six to
+  // one server, so no more maps are offered once this many windows are out.
+  const MAX_WINDOWS = 4;
+  const WINDOW = newId(); // this window, among those of this browser
   const elsewhere = new Map(); // box id -> when its window last said it was open
+  const mapWindows = new Map(); // window -> { tab, heard }, for each other window showing a map
   const boxes = "BroadcastChannel" in window ? new BroadcastChannel("loglab-boxes") : null;
 
   function hearWindows() {
     if (!boxes) return;
     if (SOLO) {
-      const say = () => boxes.postMessage({ open: SOLO });
+      const say = () => boxes.postMessage({ open: SOLO, win: WINDOW, tab: SOLO === "map" ? moduleEl("map").dataset.tab : null });
       say();
       setInterval(say, 1000);
-      window.addEventListener("pagehide", () => boxes.postMessage({ closed: SOLO }));
-      boxes.addEventListener("message", (event) => { if (event.data.bringBack === SOLO) window.close(); });
-      return;
+      window.addEventListener("pagehide", () => boxes.postMessage({ closed: SOLO, win: WINDOW }));
+      if (SOLO === "map") new MutationObserver(say).observe(moduleEl("map"), { attributes: true, attributeFilter: ["data-tab"] });
     }
-    const update = () => {
+    const forgetQuiet = () => {
       const now = Date.now();
-      let changed = false;
-      for (const [id, heard] of elsewhere) {
-        if (now - heard > ELSEWHERE_MS) { elsewhere.delete(id); changed = true; }
-      }
-      return changed;
+      for (const [win, { heard }] of mapWindows) if (now - heard > ELSEWHERE_MS) mapWindows.delete(win);
+      for (const [id, heard] of elsewhere) if (now - heard > ELSEWHERE_MS) elsewhere.delete(id);
+    };
+    const boxesOut = () => [...elsewhere.keys()].join();
+    const mapsOut = () => [...mapWindows].map(([win, { tab }]) => `${win} ${tab}`).join();
+    const follow = (change) => {
+      const [hadBoxes, hadMaps] = [boxesOut(), mapsOut()];
+      change();
+      forgetQuiet();
+      const moved = boxesOut() !== hadBoxes;
+      if (moved || mapsOut() !== hadMaps) showElsewhere(moved);
     };
     boxes.addEventListener("message", (event) => {
-      const { open, closed } = event.data || {};
-      const was = new Set(elsewhere.keys());
-      if (POPPABLE.includes(open)) elsewhere.set(open, Date.now());
-      if (POPPABLE.includes(closed)) elsewhere.delete(closed);
-      if (update() || was.size !== elsewhere.size || [...was].some((id) => !elsewhere.has(id))) showElsewhere();
+      const { open, closed, bringBack, win, tab } = event.data || {};
+      if (SOLO && bringBack === SOLO && (!win || win === WINDOW)) { window.close(); return; }
+      follow(() => {
+        if (POPPABLE.includes(open)) elsewhere.set(open, Date.now());
+        if (open === "map" && typeof win === "string") mapWindows.set(win, { tab: MAP_TABS.includes(tab) ? tab : null, heard: Date.now() });
+        if (closed === "map") mapWindows.delete(win);
+        if (POPPABLE.includes(closed) && !(closed === "map" && mapWindows.size)) elsewhere.delete(closed);
+      });
     });
-    setInterval(() => { if (update()) showElsewhere(); }, 1000);
+    setInterval(() => follow(() => {}), 1000);
+  }
+
+  // How many windows are out, this one included when it is one of them.
+  const windowsOut = () => (SOLO ? 1 : 0) + mapWindows.size + [...elsewhere.keys()].filter((id) => id !== "map" && id !== SOLO).length;
+
+  function offerAnotherMap(button) {
+    button.disabled = windowsOut() >= MAX_WINDOWS;
+    button.title = button.disabled
+      ? `${MAX_WINDOWS} windows are open, as many as LabLog can keep up to date. Close one to open another map.`
+      : "Open another map in a window of its own";
   }
 
   // Say which boxes are in other windows, with a way to bring each back.
-  function showElsewhere() {
+  // `moved` says a box left this page or came back to it.
+  function showElsewhere(moved = true) {
+    if (SOLO) {
+      const another = $("#another-map");
+      if (another) offerAnotherMap(another);
+      return;
+    }
     const line = $("#elsewhere");
     line.replaceChildren();
-    for (const id of elsewhere.keys()) {
+    const link = (text, act) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "link";
+      button.textContent = text;
+      button.addEventListener("click", act);
+      return button;
+    };
+    const say = (text, ...buttons) => {
       const item = document.createElement("span");
-      item.textContent = `${MODULES[id]} is open in its own window.`;
-      const back = document.createElement("button");
-      back.type = "button";
-      back.className = "link";
-      back.textContent = "Bring it back";
-      back.addEventListener("click", () => {
-        boxes.postMessage({ bringBack: id });
-        elsewhere.delete(id);
-        showElsewhere();
-      });
-      item.append(" ", back);
+      item.textContent = text;
+      for (const button of buttons) item.append(" ", button);
       line.append(item);
+    };
+    const back = (id, text = "Bring it back") => link(text, () => {
+      boxes.postMessage({ bringBack: id });
+      elsewhere.delete(id);
+      if (id === "map") mapWindows.clear();
+      showElsewhere();
+    });
+    for (const id of elsewhere.keys()) {
+      if (id !== "map") { say(`${MODULES[id]} is open in its own window.`, back(id)); continue; }
+      const several = mapWindows.size > 1;
+      for (const [win, { tab }] of several ? mapWindows : []) {
+        const name = tab ? $(`#map .map-tabs [data-tab="${tab}"]`).textContent : MODULES.map;
+        say(`${MODULES.map} (${name}) is open in its own window.`, link("Close it", () => boxes.postMessage({ bringBack: "map", win })));
+      }
+      const another = link("Open another map", popOutAnotherMap);
+      offerAnotherMap(another);
+      if (several) say("", back(id, "Bring the map back"), another);
+      else say(`${MODULES.map} is open in its own window.`, back(id), another);
     }
     line.hidden = elsewhere.size === 0;
+    if (!moved) return;
     applyLayout();
     // A box coming back shows what changed while it was away.
     document.dispatchEvent(new CustomEvent("loglab:log-loaded"));
+  }
+
+  // In a window of its own, the Map box offers another map in another window.
+  function buildAnotherMap() {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.id = "another-map";
+    button.className = "link popout";
+    button.textContent = "⧉";
+    button.setAttribute("aria-label", "Open another map in a window of its own");
+    offerAnotherMap(button);
+    button.addEventListener("click", popOutAnotherMap);
+    $("h2", moduleEl("map")).append(button);
   }
 
   function buildPopOuts() {
@@ -1510,7 +1590,7 @@
       button.textContent = "⧉";
       button.title = `Pop out: open ${MODULES[id]} in a window of its own, to put on another screen`;
       button.setAttribute("aria-label", `Pop out ${MODULES[id]}`);
-      button.addEventListener("click", () => popOut(id));
+      button.addEventListener("click", () => popOut(id, id === "map" ? moduleEl("map").dataset.tab : null));
       ($(".log-tools", moduleEl(id)) || $("h2", moduleEl(id))).append(button);
     }
   }
@@ -2901,6 +2981,7 @@
     if (SOLO) {
       document.body.classList.add("solo");
       document.title = `${MODULES[SOLO]} · LabLog`;
+      if (SOLO === "map") buildAnotherMap();
     } else {
       buildPopOuts();
     }

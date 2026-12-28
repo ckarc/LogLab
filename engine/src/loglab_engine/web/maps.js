@@ -873,6 +873,8 @@
     }
     $("#world-qsos-label").hidden = tab !== "world" && tab !== "beam";
     box.dataset.tab = tab;
+    // Several maps may be out at once: each window's title says which it is.
+    if (window.LabLog.solo() === "map") document.title = `${TAB_NAMES[tab]} · Map · LabLog`;
   }
 
   function chooseTab(next) {
@@ -880,10 +882,17 @@
     tab = next;
     picked = null;
     view = null;
-    const tabs = { ...window.LabLog.layout().map_tabs };
-    if (next === startTab) delete tabs[overlayId];
-    else tabs[overlayId] = next;
-    window.LabLog.useLayout({ map_tabs: tabs });
+    if (window.LabLog.solo() === "map") {
+      // A window of its own keeps its own map, in its address, so several may
+      // show different maps and each still shows its own when loaded again.
+      asked = next;
+      history.replaceState(null, "", `/?module=map&tab=${next}`);
+    } else {
+      const tabs = { ...window.LabLog.layout().map_tabs };
+      if (next === startTab) delete tabs[overlayId];
+      else tabs[overlayId] = next;
+      window.LabLog.useLayout({ map_tabs: tabs });
+    }
     showTabs();
     refresh();
   }
@@ -924,7 +933,7 @@
 
   // A box popped out to a window of its own may name its map: /?module=map&tab=cq.
   // The old addresses of the separate map boxes still open the same map.
-  const asked = (() => {
+  let asked = (() => {
     const params = new URLSearchParams(location.search);
     const old = { world: "world", cqzones: "cq", ituzones: "itu" }[params.get("module")];
     return old || (TABS.includes(params.get("tab")) ? params.get("tab") : null);
