@@ -540,7 +540,7 @@ fn lab_locked(records: &std::path::Path, definition: &Definition, name: &str) ->
     let profile = profiles::current(records, definition, name)?;
     Some(format!(
         "setup {name} not kept: {} is the lab's locked profile for the {}, and only an \
-         administrator changes it, in LabLog (Menu, Admin, Lab Profiles: Read this radio, then \
+         administrator changes it, in LabLog (Menu, Radios and stations, Lab Profiles: Read this radio, then \
          Update the default).\n-> Keep your own under another name, like keep My {}; restore \
          My {} puts it back.",
         profile.name, definition.model, profile.name, profile.name
@@ -602,7 +602,7 @@ fn profile_save(
     if !setups.standalone() {
         return format!(
             "Lab profile: the {program} profile not saved. At the lab, an administrator \
-             changes the lab's profiles in LabLog (Menu, Admin, Lab Profiles); profile save \
+             changes the lab's profiles in LabLog (Menu, Radios and stations, Lab Profiles); profile save \
              is for an Agent standing alone (--standalone)."
         );
     }

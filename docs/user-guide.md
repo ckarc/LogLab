@@ -61,13 +61,21 @@ maps, Operation stats and On air.
 
 **Menu** opens a short list of headings. Click one to open it:
 
-- **Operation**: which operation you are logging in, setting one up, and
-  importing an ADIF file, and exporting the log.
-- **Appearance and layout**: Auto, Light or Dark; unlocking the boxes to
-  move them; choosing which boxes show.
-- **Connections**: your QRZ.com lookup and logbook, LoTW, and the US and
-  Canada call lists.
-- **Admin**: only administrators see this.
+- **Operation**: which operation you are logging in, Quick start, and
+  setting one up, changing it or ending it.
+- **Log files**: importing an ADIF file, and exporting the log (PDF, ADIF,
+  Cabrillo).
+- **My accounts**: your own QRZ.com lookup and logbook, and LoTW.
+- **Look and layout**: Auto, Light or Dark; unlocking the boxes to move
+  them; choosing which boxes show.
+- **Lookup lists**: the US and Canada call lists and the POTA park list
+  LabLog keeps, so lookups work with no internet.
+- **Radios and stations** and **Club admin**: only administrators see these.
+
+A closed heading shows what is set under it, or what it holds. At the
+bottom are **About LabLog** (the version, the license and source, and where
+LabLog's data comes from), **Secure address** on computers that can use it,
+and **Sign out**.
 
 ![The Menu](images/guide/menu.webp)
 
@@ -78,7 +86,7 @@ any computer you sign in on. LabLog keeps one for each kind of operation: the
 next Winter Field Day opens the way you left the last one. The first time you
 use a kind of operation, the page stays the way you had it most recently.
 
-1. Open **Menu > Appearance and layout** and click **🔓 Unlock to move
+1. Open **Menu > Look and layout** and click **🔓 Unlock to move
    boxes**.
 2. Each box now has a bar with a **⠿ handle**. Drag a box by it. Let go on
    the centre line for full width, or left or right of it for that side.
@@ -91,7 +99,7 @@ use a kind of operation, the page stays the way you had it most recently.
 ![Unlocked: every box has a handle, a width and a Size slider](images/guide/unlocked.webp)
 
 While unlocked, the bar at the top lists every box with a tick, so you can
-hide and show them there too. When locked, open **Menu > Appearance and
+hide and show them there too. When locked, open **Menu > Look and
 layout > Choose which boxes show**.
 
 ### Boxes that fold
@@ -282,7 +290,7 @@ deleted QSO can always be restored.
 
 ### Importing an ADIF file
 
-**Menu > Operation > Import an ADIF file** brings in another program's log,
+**Menu > Log files > Import an ADIF file** brings in another program's log,
 such as WSJT-X's `wsjtx_log.adi`. A QSO LabLog already has (same call, band
 and mode in the same UTC minute) is left alone, so you can import the same
 file again later and only the new QSOs come in. Every field in the file is
@@ -296,7 +304,7 @@ operation.
 
 ### Exporting the log
 
-**Menu > Operation > Export the log** saves a file on your computer. Pick an
+**Menu > Log files > Export the log** saves a file on your computer. Pick an
 operation (ended ones are there too, and under **Ended operations**), your
 own QSOs, or the whole log.
 
@@ -423,7 +431,7 @@ countries. States and countries come from each QSO's State, DXCC and Country
 fields. Where LabLog worked the country out from the call, the box says for
 how many QSOs; a QSO that names no country isn't counted.
 
-If you don't see it, turn it on under **Menu > Appearance and layout >
+If you don't see it, turn it on under **Menu > Look and layout >
 Choose which boxes show**.
 
 ## Objectives
@@ -447,7 +455,7 @@ objective shows its multiplier (OM) and its rule.
   **Changes** to see them; while unlocked, **Undo** puts the latest change of
   an objective back.
 
-If you don't see it, turn it on under **Menu > Appearance and layout >
+If you don't see it, turn it on under **Menu > Look and layout >
 Choose which boxes show**.
 
 ## On air
@@ -490,7 +498,7 @@ mode is turned off. If you see them, that's what they are.
 
 ## QRZ.com
 
-Open **Menu > Connections > QRZ.com lookup and logbook**. Both parts are
+Open **Menu > My accounts > QRZ.com lookup and logbook**. Both parts are
 yours alone, and both are optional.
 
 - **Callsign lookup**: your QRZ.com username and password. QRZ's lookup
@@ -507,7 +515,7 @@ are.)
 
 ## LoTW
 
-Open **Menu > Connections > LoTW**, or the **LoTW** link on the Log.
+Open **Menu > My accounts > LoTW**, or the **LoTW** link on the Log.
 LabLog never sends QSOs to LoTW as you log. LoTW can't change or delete a
 QSO once it has it, so LabLog sends **batches** that you check first:
 
@@ -532,7 +540,7 @@ QSOs. Practice QSOs are never sent.
 
 There are two ways to get WSJT-X QSOs into LabLog:
 
-- **Import** WSJT-X's `wsjtx_log.adi` from **Menu > Operation > Import an
+- **Import** WSJT-X's `wsjtx_log.adi` from **Menu > Log files > Import an
   ADIF file** whenever you like. Only new QSOs come in.
 - **Live, through the Station Agent.** The Station Agent is a small LabLog
   program that runs on the computer with the radio. It reads the radio

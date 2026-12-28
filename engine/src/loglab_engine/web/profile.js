@@ -24,7 +24,7 @@
   const FACTS = [["qth", "QTH"], ["state", "State"], ["country", "Country"], ["grid", "Grid"]];
   const QUIET = {
     not_found: "QRZ.com doesn't know this call.",
-    not_set_up: "Set up QRZ.com in the Menu to see names and places here.",
+    not_set_up: "Set up QRZ.com under Menu > My accounts to see names and places here.",
   };
   const $ = (selector, root = document) => root.querySelector(selector);
   const form = $("#entry");

@@ -154,13 +154,22 @@ own reference is at `/api/docs`.
 - A QSO waiting in the journal is sent only by the operator who typed it, at
   the same station (Principle XXI).
 - The top bar holds only LabLog, who is signed in, and **Menu**. Menu opens
-  a box with a few headings: **Operation**, **Appearance and layout**,
-  **Connections** (QRZ.com, LoTW, the US and Canada call lists) and
-  **Admin** (shown only to admins), with who is signed in and **Sign out**
-  at the bottom. A heading opens to show its settings, one at a time; the
-  one used last opens again next time, and a heading shows what is set under
-  it (the operation, Auto/Light/Dark). New settings go under the heading
-  they belong to, so the bar never fills up.
+  a box of headings named for what an operator is trying to do:
+  **Operation**, **Log files** (import, export), **My accounts** (QRZ.com,
+  LoTW), **Look and layout**, **Lookup lists** (the US and Canada call lists,
+  the POTA park list), and, shown only to admins, **Radios and stations**
+  (Station Agents, Lab Stock, Lab Profiles) and **Club admin** (overlays,
+  clean-up, Demo mode). At the bottom: **About LabLog**, **Secure address**,
+  who is signed in and **Sign out**. A heading opens to show its settings,
+  one at a time; the one used last opens again next time, and a closed
+  heading shows what is set under it (the operation, Auto/Light/Dark) or what
+  it holds. New settings go under the heading they belong to, so the bar
+  never fills up.
+- **About LabLog** shows the version, the build running (`GET /api/v1/about`,
+  no sign-in needed: the commit named by `$LABLOG_BUILD`, else the git
+  checkout the Engine runs from, else "not recorded"), the license and
+  source, and where each kind of LabLog's data comes from, with its license
+  (Principle VI).
 - Each box on the page is a module. The layout is locked normally; **Menu →
   Unlock to move boxes** unlocks it, and every box shows a handle bar
   (**Lock** in the bar above the boxes locks it again). Drag a box
@@ -332,8 +341,8 @@ own reference is at `/api/docs`.
   Engine makes an authority of its own, once, kept in that folder
   (`authority.pem`, readable only by its user), and signs its own
   certificates for whichever of its addresses a browser used (Principle V).
-  Each computer is told once to trust it: **Menu > Connections > Secure
-  address** has the certificate and the steps
+  Each computer is told once to trust it: **Menu > Secure address** (at
+  the bottom) has the certificate and the steps
   (`GET /api/v1/secure-address` and `/secure-address/certificate`, no sign-in
   needed). From then on the page at `http://` goes to `https://` by itself,
   unless QSOs are still waiting in that page's journal. The authority is

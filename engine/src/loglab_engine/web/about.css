@@ -1,0 +1,20 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* About LabLog (about.js). */
+.about-dialog { width: min(520px, calc(100vw - 32px)); }
+.about-head { display: flex; align-items: center; gap: 14px; }
+.about-head h2 { margin: 0 0 2px; }
+.about-head .hint { margin: 0; }
+.about-logo { width: 52px; height: 52px; flex: none; }
+.about-facts { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 16px 0 8px; font-size: 14px; }
+.about-facts dt { color: var(--muted); }
+.about-facts dd { margin: 0; overflow-wrap: anywhere; }
+.about-dialog h3 { margin: 18px 0 6px; font-size: 15px; }
+.about-dialog > .hint { margin: 0 0 8px; font-size: 13px; }
+.about-links { display: flex; flex-wrap: wrap; gap: 6px 18px; margin: 0; font-size: 14px; }
+.about-credits { list-style: none; margin: 0; padding: 0; font-size: 13px; }
+.about-credits li { margin: 0 0 6px; }
+.about-license { color: var(--muted); white-space: nowrap; }
+.about-license::before { content: "· "; }
+.foot .link { font-size: inherit; font-weight: 400; color: var(--muted); padding: 0; }

@@ -75,7 +75,7 @@ program that asks (see "Sharing a radio" below).
 
 2. The first time, the Agent has no key, so it asks to join and prints a
    short code. An administrator signed in to the web client sees "1 Agent
-   asking to join" in the top bar (or Menu > Admin > Station Agents), checks
+   asking to join" in the top bar (or Menu > Radios and stations > Station Agents), checks
    that the code matches, and clicks Approve. The Agent saves its key, readable
    only by its account, and starts sending the radio. After that it starts
    straight away.
@@ -124,7 +124,7 @@ How it behaves:
   once, under the ID it got when it arrived (Principle XV).
 - **No duplicates.** A QSO already in the log (the same call, band and mode
   in the same UTC minute, for instance one brought in earlier with Menu >
-  Operation > Import an ADIF file) is not logged again.
+  Log files > Import an ADIF file) is not logged again.
 - **A QSO the Engine refuses** (one made outside the operation's hours, say)
   is kept in an ADIF file beside the journal (`...qsos.refused.adi`). The
   Agent says so; fix what was wrong and import that file from the Menu.

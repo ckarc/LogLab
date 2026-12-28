@@ -73,6 +73,7 @@ from pydantic import (
 from starlette.concurrency import run_in_threadpool
 
 from loglab_engine import __version__
+from loglab_engine.about import CREDITS, build
 from loglab_engine.adif import (
     AdifDocument,
     AdifModelError,
@@ -1963,6 +1964,26 @@ class SecureAddressOut(BaseModel):
     fingerprint: str | None = None
 
 
+class CreditOut(BaseModel):
+    """One source of data in LabLog, with its license (Principle VI)."""
+
+    used_for: str
+    source: str
+    license: str | None
+
+
+class AboutOut(BaseModel):
+    """The About page: this Engine, the build running, and the credits."""
+
+    name: str
+    version: str
+    commit: str | None
+    built: datetime | None
+    source: str
+    license: str
+    credits: list[CreditOut]
+
+
 class StatusOut(BaseModel):
     """What this Engine is, and where its source is (AGPL-3.0, Licensing)."""
 
@@ -2430,6 +2451,23 @@ def get_status() -> StatusOut:
         source=SOURCE,
         license="AGPL-3.0-only",
         api="v1",
+    )
+
+
+@api.get("/about")
+def get_about() -> AboutOut:
+    """The About page: version, build, license, source, credits. No sign-in needed."""
+    running = build()
+    return AboutOut(
+        name="LabLog",
+        version=__version__,
+        commit=running.commit if running else None,
+        built=running.made if running else None,
+        source=SOURCE,
+        license="AGPL-3.0-only",
+        credits=[
+            CreditOut(used_for=c.used_for, source=c.source, license=c.license) for c in CREDITS
+        ],
     )
 
 

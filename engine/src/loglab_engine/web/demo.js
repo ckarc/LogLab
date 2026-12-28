@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 LabLog contributors
 // SPDX-License-Identifier: AGPL-3.0-only
 
-// Demo mode, in the Menu under Admin: an administrator turns it on and off.
+// Demo mode, in the Menu under Club admin: an administrator turns it on and off.
 // While it is on, the Engine has pretend operators (Q1PRE, Q2PRE...) on the
 // air at pretend stations with pretend radios, logging pretend QSOs with real
 // calls from the license lists in the practice operation Demo Field Day, so

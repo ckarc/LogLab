@@ -194,7 +194,7 @@ profile per radio model for each program (VARA, FT8, JS8, fldigi, SSTV). It
 is locked: only an administrator replaces it, and the Agent never saves a
 radio's settings over it (decided by brian, 2026-10-28). Each has a default
 in `agent/profiles/`, built into the Agent. An administrator replaces one in
-LabLog, with no new build (brian, 2026-10-30): Menu, Admin, Lab Profiles,
+LabLog, with no new build (brian, 2026-10-30): Menu, Radios and stations, Lab Profiles,
 pick the station and program, **Read this radio** (that station's Agent
 reads every setting it may write and changes nothing; the settings changed
 on the radio since the Agent started or last put a profile on come ticked),
