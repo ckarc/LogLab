@@ -3,7 +3,7 @@
 
 // The radio at this station, live, as its Station Agent reports it. The Agent
 // owns the radio and tells the Engine every change; the Engine streams it to
-// the browsers signed in at this station (Principles IX and I). This page
+// the browsers signed in at this station (live.js; Principles IX and I). This page
 // only listens: nothing here can tune the radio or key it.
 //
 // New QSO follows the radio: its frequency, band, and mode fill in as the
@@ -21,12 +21,8 @@
   const label = $("#radio-label");
   const line = $("#onair-radio");
   const fromRadio = $("#freq-from-radio");
-  const RETRY_MS = [1000, 2000, 5000, 10000];
-  const QUIET_MS = 20000; // the Engine says something at least every 10 s
   let state = null; // the latest word about this station's radio
   let typed = new Set(); // boxes the operator changed by hand since the last QSO
-  let streaming = null; // the session token the stream is open for
-  let failures = 0;
 
   const mhz = (hz) => (hz / 1e6).toFixed(6).replace(/0+$/, "").replace(/\.$/, "");
 
@@ -108,68 +104,15 @@
     }
   }
 
-  async function listen(token) {
-    const response = await fetch("/api/v1/rig/stream", {
-      headers: { Authorization: `Bearer ${token}`, Accept: "application/x-ndjson" },
-      cache: "no-store",
-    });
-    if (!response.ok || !response.body) throw new Error(`HTTP ${response.status}`);
-    failures = 0;
-    const reader = response.body.getReader();
-    const decoder = new TextDecoder();
-    let buffered = "";
-    let quiet = null;
-    const wake = () => {
-      clearTimeout(quiet);
-      quiet = setTimeout(() => reader.cancel(), QUIET_MS); // the connection went silent
-    };
-    wake();
-    try {
-      for (;;) {
-        const { done, value } = await reader.read();
-        if (done || LabLog.session()?.token !== token) break;
-        wake();
-        buffered += decoder.decode(value, { stream: true });
-        let newline;
-        while ((newline = buffered.indexOf("\n")) >= 0) {
-          const text = buffered.slice(0, newline);
-          buffered = buffered.slice(newline + 1);
-          if (text.length > 4096) continue;
-          try { heard(JSON.parse(text)); } catch { /* a line cut short: the next one says it all */ }
-        }
-        if (buffered.length > 8192) buffered = "";
-      }
-    } finally {
-      clearTimeout(quiet);
-      reader.cancel().catch(() => {});
-    }
-  }
-
-  // Keep one stream open while someone is signed in, and open it again
-  // whenever it ends: the Engine ends each one after a while on purpose.
-  async function keepListening() {
-    for (;;) {
-      const session = LabLog.session();
-      if (!session?.token || !session.permissions?.includes("view")) {
-        streaming = null;
-        if (state) { state = null; show(); fromRadio.hidden = true; }
-        await new Promise((resolve) => { setTimeout(resolve, 1000); });
-        continue;
-      }
-      streaming = session.token;
-      try {
-        await listen(streaming);
-      } catch {
-        failures += 1;
-        if (state?.heard) {
-          state = { ...state, heard: false, radio: null };
-          show();
-          fromRadio.hidden = true;
-        }
-      }
-      await new Promise((resolve) => { setTimeout(resolve, failures ? RETRY_MS[Math.min(failures, RETRY_MS.length) - 1] : 200); });
-    }
-  }
+  document.addEventListener("loglab:live", (event) => heard(event.detail.rig)); // live.js
+  // The Engine is out of reach, or nobody is signed in: the radio is unknown.
+  document.addEventListener("loglab:live-lost", (event) => {
+    if (event.detail.signedOut) state = null;
+    else if (state?.heard) state = { ...state, heard: false, radio: null };
+    else return;
+    show();
+    fromRadio.hidden = true;
+  });
 
   // The operator typing in a box means they want what they typed.
   for (const name of ["FREQ", "BAND", "MODE"]) {
@@ -183,5 +126,4 @@
     typed = new Set();
     follow();
   });
-  keepListening();
 })();
