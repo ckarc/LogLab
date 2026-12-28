@@ -177,6 +177,7 @@ from loglab_engine.reference.refresh import Downloads, HttpDownloads, Refresher
 from loglab_engine.reference.worked import tally_grids, tally_parks
 from loglab_engine.report import Goal, Goals, ReportQso, Subject, write_report
 from loglab_engine.rig import Radio, RigBoard, RigMode, RigState, adif_mode, band_for
+from loglab_engine.secure_address import SecureAddress
 from loglab_engine.serials import Event as SerialEvent
 from loglab_engine.serials import (
     Reservation,
@@ -1937,6 +1938,14 @@ class StationHereOut(BaseModel):
     station: str | None
 
 
+class SecureAddressOut(BaseModel):
+    """Whether this Engine also answers at ``https://``, and what a computer must trust for it."""
+
+    available: bool
+    name: str | None = None
+    fingerprint: str | None = None
+
+
 class StatusOut(BaseModel):
     """What this Engine is, and where its source is (AGPL-3.0, Licensing)."""
 
@@ -2417,6 +2426,32 @@ def station_here(request: Request) -> StationHereOut:
     on FL-1 learns ``fl-1``, and signing in there is at ``fl-1``.
     """
     return StationHereOut(station=_station_here(request))
+
+
+@api.get("/secure-address")
+def secure_address(request: Request) -> SecureAddressOut:
+    """Whether LabLog also answers at ``https://``, at this same address and port.
+
+    No sign-in needed, like the certificate itself: a computer is set up to
+    reach the Engine this way before anyone signs in there (Principle XXI).
+    """
+    secure: SecureAddress | None = request.app.state.secure
+    if secure is None:
+        return SecureAddressOut(available=False)
+    return SecureAddressOut(available=True, name=secure.name, fingerprint=secure.fingerprint)
+
+
+@api.get("/secure-address/certificate", response_class=Response)
+def secure_address_certificate(request: Request) -> Response:
+    """The certificate a computer trusts to open LabLog at ``https://``. It holds no secret."""
+    secure: SecureAddress | None = request.app.state.secure
+    if secure is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "This Engine has no https:// address.")
+    return Response(
+        secure.authority,
+        media_type="application/x-x509-ca-cert",
+        headers={"Content-Disposition": 'attachment; filename="LabLog.crt"'},
+    )
 
 
 @api.post("/sessions", status_code=status.HTTP_201_CREATED)
@@ -6036,6 +6071,7 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     license_downloads: Downloads | None = None,
     profile_network: Callable[[], NetworkSeen] = look_at_network,
     fieldlab: FieldLabBus | None = None,
+    secure: SecureAddress | None = None,
 ) -> FastAPI:
     """The Engine's API and web client, using the PostgreSQL database ``database``.
 
@@ -6046,7 +6082,8 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     tells which network its internet comes through; tests give them stand-ins.
     ``fieldlab`` is FieldLab's MQTT bus, when the Engine runs there: its GPS
     fix is the station's home, and its gateway holds large downloads on a
-    metered link.
+    metered link. ``secure`` is what computers must trust for ``https://``,
+    when the Engine answers there too.
     The QRZ logbook sender runs in the background once
     ``app.state.logbook.start()`` is called, the license lists are kept current
     once ``app.state.licenses.start()`` is, and kept QRZ.com profiles are
@@ -6067,6 +6104,7 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     app.state.profiles = ProfileRefresher(database, app.state.qrz, profile_network)
     app.state.lotw = LotwLink(LotwClient(lotw_transport))
     app.state.fieldlab = fieldlab
+    app.state.secure = secure
     app.state.licenses = Refresher(
         database,
         license_downloads or HttpDownloads(f"LabLog/{__version__} ({SOURCE})"),

@@ -41,6 +41,14 @@ beta.
 
 To leave, open **Menu** and click **Sign out** at the bottom.
 
+### On the FieldLab network
+
+In FieldLab, set each computer or tablet up once under **Menu > Connections >
+Secure address for this computer**: download LabLog's certificate and follow
+the steps shown. After that LabLog moves to its `https://` address by itself
+(you sign in there once more), and the page can be opened or reloaded even
+while the server is down. Bookmark that address.
+
 ## The page
 
 The top bar shows LabLog, who you are and where (like `K9KSU at home`), and
