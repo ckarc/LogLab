@@ -130,7 +130,8 @@
     }
   }
 
-  async function api(method, path, body) {
+  // `answered`, if given, is shown the response itself once it has arrived.
+  async function api(method, path, body, answered = null) {
     const headers = { Accept: "application/json" };
     if (body !== undefined) headers["Content-Type"] = "application/json";
     if (session) headers.Authorization = `Bearer ${session.token}`;
@@ -150,6 +151,7 @@
       throw new ApiError(401, "Signed out");
     }
     if (response.status === 204) return null;
+    if (response.ok && answered) answered(response);
     const data = await response.json().catch(() => null);
     if (!response.ok) throw new ApiError(response.status, describe(data) || response.statusText);
     return data;
@@ -2175,8 +2177,37 @@
 
   let logTable = null;
   let searchTimer = null;
+  let logAsked = 0; // loads of the log so far; only the latest one's answer is shown
+  let logMark = null; // where the Engine said the log stood when the one shown was read
+  let liveMark = null; // where it stands now (live.js)
+  let liveTimer = null;
+  let liveAt = 0; // when the log was last read again because it changed
+  const LIVE_EVERY_MS = 1000; // in a burst of changes, read it again at most this often
+
+  // Someone, here or at another station, changed the log: show it, and what
+  // follows it (the maps, the stats). A page nobody can see waits until it is
+  // looked at. The mark says whether the log shown already has the change, so
+  // a QSO stored here is not fetched twice, and a change missed while the
+  // Engine was out of reach is caught up on.
+  function followLog() {
+    if (liveTimer || !session || document.hidden || $("#app").hidden) return;
+    if (!liveMark || liveMark === logMark) return;
+    liveTimer = setTimeout(async () => {
+      liveAt = Date.now();
+      const before = logMark;
+      try {
+        if (session && liveMark !== logMark) await loadLog();
+      } finally {
+        liveTimer = null;
+      }
+      // Changed again meanwhile. (Had the load failed, the Engine's next line tries again.)
+      if (logMark !== before) followLog();
+    }, Math.max(0, liveAt + LIVE_EVERY_MS - Date.now()));
+  }
 
   async function loadLog() {
+    const ask = ++logAsked;
+    let mark = null;
     const order = logTable.state();
     const params = new URLSearchParams({ limit: "100", sort: order.sort, newest_first: String(order.descending) });
     const call = $("#search").value.trim();
@@ -2194,11 +2225,14 @@
     if (inOperation && layout.log_mine) params.set("mine", "true");
     let qsos;
     try {
-      qsos = await api("GET", `/qsos?${params}`);
+      qsos = await api("GET", `/qsos?${params}`, undefined, (response) => { mark = response.headers.get("LabLog-Log-Mark"); });
     } catch (e) {
+      if (ask !== logAsked) return;
       $("#count").textContent = e.message;
       return;
     }
+    if (ask !== logAsked) return; // asked again since: that answer is the one to show
+    logMark = mark;
     logTable.render(qsos, (row, qso) => {
       if (qso.deleted) row.className = "deleted";
       row.dataset.qso = qso.id;
@@ -2771,6 +2805,9 @@
     $("#entry [name=BAND]").value = "20m";
 
     // Other modules that change QSOs (lotw.js) ask for the log to be shown again.
+    // Any station's change to the log shows here as it happens (live.js).
+    document.addEventListener("loglab:live", (event) => { liveMark = event.detail.log; followLog(); });
+    document.addEventListener("visibilitychange", followLog);
     document.addEventListener("loglab:log-changed", () => { if (session && !$("#app").hidden) loadLog(); });
     $("#sign-in-form").addEventListener("submit", signIn);
     $("#sign-out").addEventListener("click", () => {

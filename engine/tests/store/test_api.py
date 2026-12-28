@@ -87,6 +87,22 @@ def test_the_web_client_is_served_with_a_strict_policy(client: TestClient) -> No
     assert client.get("/static/lab-profiles.css").status_code == 200
 
 
+def test_the_logo_icons_are_served_by_the_engine(client: TestClient) -> None:
+    """The tab and home screen icons the page names are there (Principle V)."""
+    page = client.get("/").text
+    for path, kind in {
+        "/static/icons/favicon.svg": "image/svg+xml",
+        "/static/icons/apple-touch-icon.png": "image/png",
+        "/static/manifest.json": "application/json",
+    }.items():
+        assert f'href="{path}"' in page
+        assert client.get(path).headers["content-type"].startswith(kind)
+    for icon in client.get("/static/manifest.json").json()["icons"]:
+        served = client.get(icon["src"])
+        assert served.status_code == 200, icon["src"]
+        assert served.headers["content-type"] == icon["type"]
+
+
 @pytest.mark.parametrize(
     ("method", "path"),
     [

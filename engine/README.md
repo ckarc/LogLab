@@ -130,6 +130,12 @@ own reference is at `/api/docs`.
   never logs it twice: the Engine recognises the ID. A QSO that is logged
   simply appears in the Log; the page shows a notice only when something
   needs your attention.
+- A QSO logged or changed at any station, by any program, shows on every
+  signed-in page within a second or two, with its maps, stats and dupe
+  warning. The database announces each committed change, and `GET
+  /api/v1/events` passes that on, with the station's radio, as one JSON line
+  per change; the page then reads the log again. A page that lost the Engine
+  catches up when it is back.
 - A QSO waiting in the journal is sent only by the operator who typed it, at
   the same station (Principle XXI).
 - The top bar holds only LabLog, who is signed in, and **Menu**. Menu opens

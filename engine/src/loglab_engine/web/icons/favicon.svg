@@ -1,0 +1,17 @@
+<!-- SPDX-FileCopyrightText: 2026 LabLog contributors -->
+<!-- SPDX-License-Identifier: AGPL-3.0-only -->
+<!-- The logo for a browser tab: heavier lines and one arc, so it reads at 16 pixels. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <defs>
+    <linearGradient id="g" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="60" y2="60">
+      <stop offset="0" stop-color="#3b6cff"/>
+      <stop offset="1" stop-color="#8a4dff"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="56" height="56" rx="15" fill="url(#g)"/>
+  <g fill="none" stroke="#ffffff" stroke-width="8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M15 13 V49 H31"/>
+    <path d="M29 27 V39 H49"/>
+    <path d="M37 16 a11 11 0 0 1 11 11" stroke-width="6"/>
+  </g>
+</svg>

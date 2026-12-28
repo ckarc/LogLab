@@ -7,7 +7,7 @@ them for themselves; an overlay's starting layout can show them.
 
 The Engine works out every number from the log (`GET /api/v1/operations/{id}/stats`),
 so every workstation shows the same ones. The box asks again every 20 seconds while
-it is on screen, and right after a QSO is stored at that workstation.
+it is on screen, and right after a QSO is stored or changed at any workstation.
 
 Which stats show is set by the overlay's `stats.show`, chosen in the overlay editor:
 
