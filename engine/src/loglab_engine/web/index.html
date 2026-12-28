@@ -13,13 +13,14 @@
   <link rel="stylesheet" href="/static/overlay.css">
   <link rel="stylesheet" href="/static/overlay-editor.css">
   <link rel="stylesheet" href="/static/profile.css">
+  <link rel="stylesheet" href="/static/place.css">
   <link rel="stylesheet" href="/static/stats.css">
   <link rel="stylesheet" href="/static/objectives.css">
   <link rel="stylesheet" href="/static/licenses.css">
   <link rel="stylesheet" href="/static/parks.css">
   <link rel="stylesheet" href="/static/picklist.css">
   <link rel="stylesheet" href="/static/navigator.css">
-  <link rel="stylesheet" href="/static/place.css">
+  <link rel="stylesheet" href="/static/carried.css">
   <link rel="stylesheet" href="/static/radio.css">
   <link rel="stylesheet" href="/static/agents.css">
   <link rel="stylesheet" href="/static/lab-stock.css">
@@ -37,12 +38,13 @@
   <script src="/static/reports.js" defer></script>
   <script src="/static/overlay-editor.js" defer></script>
   <script src="/static/profile.js" defer></script>
+  <script src="/static/place.js" defer></script>
   <script src="/static/stats.js" defer></script>
   <script src="/static/onair.js" defer></script>
   <script src="/static/objectives.js" defer></script>
   <script src="/static/radio.js" defer></script>
   <script src="/static/keyed.js" defer></script>
-  <script src="/static/place.js" defer></script>
+  <script src="/static/carried.js" defer></script>
   <script src="/static/agents.js" defer></script>
   <script src="/static/lab-stock.js" defer></script>
   <script src="/static/lab-profiles.js" defer></script>
@@ -99,7 +101,7 @@
             <label>Time (UTC) <span class="row"><input name="TIME_ON" required maxlength="5" inputmode="numeric" pattern="([01][0-9]|2[0-3]):?[0-5][0-9]" placeholder="HHMM" title="24-hour UTC time, like 1805"><button type="button" id="now" class="link" tabindex="-1" title="Fill in the current UTC date and time">Now</button></span></label>
             <label>Band <select name="BAND" required></select></label>
             <label>Mode <select name="MODE" required></select></label>
-            <label>Freq (MHz) <span id="freq-from-radio" class="from-radio" title="Filled in from the radio; type here to use your own" hidden>from radio</span><input name="FREQ" inputmode="decimal" maxlength="12"></label>
+            <label>Freq (MHz) <span id="freq-from-last" class="from-last" title="Carried over from this computer's last QSO; no radio is reporting. Type here to change it" hidden>last QSO</span><span id="freq-from-radio" class="from-radio" title="Filled in from the radio; type here to use your own" hidden>from radio</span><input name="FREQ" inputmode="decimal" maxlength="12"></label>
             <label>RST sent <input name="RST_SENT" maxlength="8"></label>
             <label>RST rcvd <input name="RST_RCVD" maxlength="8"></label>
             <label>Name <input name="NAME" maxlength="60"></label>
@@ -129,6 +131,7 @@
         </form>
         <p id="nav-note" class="hint" aria-live="polite" hidden></p>
         <p id="quit-note" class="hint" hidden>In Firefox on Linux, Ctrl+Q closes the browser. Use Page Up here to go back to your last QSO. To turn that key off, open about:config, find browser.quitShortcut.disabled and set it to true. <button type="button" id="quit-note-hide" class="link" tabindex="-1">Don't show again</button></p>
+        <p id="carried-note" class="carried-note" aria-live="polite" hidden></p>
         <p id="dupe-note" class="dupe-note" aria-live="polite" hidden></p>
         <p id="stored" class="notice" hidden></p>
       </section>
@@ -221,8 +224,8 @@
             <button type="button" class="small secondary" data-look="dark" aria-pressed="true">Dark</button>
             <button type="button" class="small secondary" data-look="light" aria-pressed="false">Light</button>
           </span>
-          <button type="button" id="map-out" class="small secondary" aria-label="Zoom out" title="Zoom out (or wheel down over the map)">−</button>
-          <button type="button" id="map-in" class="small secondary" aria-label="Zoom in" title="Zoom in (or wheel up over the map)">+</button>
+          <button type="button" id="map-out" class="small secondary" aria-label="Zoom out" title="Zoom out (or pinch, or Ctrl and wheel down, over the map)">−</button>
+          <button type="button" id="map-in" class="small secondary" aria-label="Zoom in" title="Zoom in (or pinch, or Ctrl and wheel up, over the map)">+</button>
           <button type="button" id="map-fit" class="small secondary" title="Back to the whole map">Whole map</button>
         </div>
         <div class="panels" data-panels="map">
@@ -231,7 +234,7 @@
               <div class="map-frame" id="map-frame">
                 <svg id="map-svg" xmlns="http://www.w3.org/2000/svg" role="group" aria-label="Map"></svg>
                 <div class="map-legend" id="map-legend"></div>
-                <div class="map-hint" id="map-hint" aria-hidden="true">Drag to move · wheel or pinch to zoom</div>
+                <div class="map-hint" id="map-hint" aria-hidden="true">Drag to move · pinch or Ctrl + scroll to zoom</div>
               </div>
               <p id="map-info" class="hint" aria-live="polite"></p>
               <p id="map-note" class="hint" hidden></p>

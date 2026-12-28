@@ -2449,7 +2449,7 @@
     const value = document.createElement("input");
     value.value = f.value;
     if (derived) {
-      adif.textContent += " · from the call";
+      adif.textContent += " · from call";
       value.className = "worked-out";
       value.title = WORKED_OUT;
       value.addEventListener("input", () => value.classList.toggle("worked-out", value.value === f.value));

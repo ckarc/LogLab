@@ -3,7 +3,7 @@
 
 /* A call's country and zones, worked out from the call, under the Call box
    (place.js). Its line is always there, so nothing moves as it fills in. */
-.call-place { display: block; min-height: 1.4em; font-size: 12px; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.call-place { display: block; height: 18px; line-height: 18px; font-size: 12px; font-style: italic; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* A value LabLog worked out from the call, not logged by the operator: in the Log and a QSO's details. */
 .worked-out { color: var(--muted); font-style: italic; }

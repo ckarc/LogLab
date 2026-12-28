@@ -1070,18 +1070,22 @@
     };
   }
 
-  // The mouse wheel over the map zooms it about the pointer: up zooms in,
-  // down zooms out. Once the whole map shows, wheeling down scrolls the
-  // page as usual, so the map never traps the page. A trackpad's small
-  // movements zoom a little each; a mouse notch zooms by a quarter.
+  // A plain wheel or two-finger scroll over the map scrolls the page, so the
+  // map never catches a scroll on its way past. A touchpad pinch, or the wheel
+  // with Ctrl (or Cmd) held, zooms the map about the pointer; browsers report
+  // a pinch as a wheel with Ctrl held. The page itself is never zoomed by it,
+  // even once the map is zoomed all the way in or out.
   svg.addEventListener("wheel", (event) => {
-    if (!view || event.deltaY === 0) return;
-    const out = event.deltaY > 0;
-    if (out && view.w >= full.w) return;
+    if (!(event.ctrlKey || event.metaKey)) return;
     event.preventDefault();
+    if (!view || event.deltaY === 0) return;
+    if (event.deltaY > 0 && view.w >= full.w) return;
     const pixels = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? event.deltaY * 40
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? event.deltaY * 400 : event.deltaY;
-    const factor = Math.min(1.6, Math.max(1 / 1.6, Math.exp(-pixels * 0.0022)));
+    // A pinch comes as many movements of a few pixels, a mouse notch as one
+    // of about a hundred: each pixel of a pinch counts for more.
+    const rate = Math.abs(pixels) < 40 ? 0.01 : 0.0022;
+    const factor = Math.min(1.6, Math.max(1 / 1.6, Math.exp(-pixels * rate)));
     const p = mapPoint(event);
     zoom(factor, p.x, p.y);
   }, { passive: false });

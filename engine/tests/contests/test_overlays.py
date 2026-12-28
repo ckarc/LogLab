@@ -276,7 +276,14 @@ def test_the_qso_navigator_is_served() -> None:
     """Stepping back to fix a QSO, and Space's reports, load from the Engine, with no internet."""
     web = files("loglab_engine") / "web"
     page = (web / "index.html").read_text(encoding="utf-8")
-    for name in ("navigator.js", "navigator.css", "reports.js", "keyed.js"):
+    for name in (
+        "navigator.js",
+        "navigator.css",
+        "reports.js",
+        "keyed.js",
+        "carried.js",
+        "carried.css",
+    ):
         assert f"/static/{name}" in page
         assert (web / name).is_file()
 

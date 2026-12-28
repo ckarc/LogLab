@@ -88,7 +88,15 @@ from loglab_engine.callbook.profiles import NetworkSeen, ProfileRefresher, look_
 from loglab_engine.callbook.qrz import QrzReplyError, QrzUnreachableError
 from loglab_engine.callbook.qrz_logbook import QrzKeyError, QrzLogbookClient, http_post
 from loglab_engine.callbook.service import SOURCE as CALLBOOK_SOURCE
-from loglab_engine.contests import EVERYDAY, Earlier, Overlay, Worked, overlays, sent_problems
+from loglab_engine.contests import (
+    EVERYDAY,
+    Earlier,
+    Overlay,
+    Worked,
+    carried_exchange,
+    overlays,
+    sent_problems,
+)
 from loglab_engine.contests import check as contest_check
 from loglab_engine.contests.limits import band_of, mode_of, offered_bands, offered_modes
 from loglab_engine.contests.limits import outside as outside_limits
@@ -1741,6 +1749,26 @@ class ProblemOut(BaseModel):
     field: str
     label: str
     message: str
+
+
+class CarriedOut(BaseModel):
+    """A value a station probably sends again, and the earlier QSO it was logged in.
+
+    It was not received in the QSO being made (``source`` says how far away it
+    comes from: this ``operation``, the same ``contest`` before, or an
+    ``other_contest``), so a client shows it as not yet heard. ``box`` is the
+    New QSO box it goes in and ``field`` the ADIF field.
+    """
+
+    box: str
+    field: str
+    label: str
+    value: str
+    source: Literal["operation", "contest", "other_contest"]
+    qso_id: uuid.UUID
+    qso_start: datetime | None
+    band: str | None
+    contest_id: str
 
 
 class ContestCheckOut(BaseModel):
@@ -4184,6 +4212,48 @@ def _worked_out(worked: Iterable[Worked]) -> list[WorkedOut]:
             id=w.qso_id, band=w.band, mode_group=w.group, qso_start=w.qso_start, operator=w.operator
         )
         for w in worked
+    ]
+
+
+@api.get("/overlays/{overlay_id}/carried")
+def carried(
+    overlay_id: str,
+    who: Signed,
+    conn: Conn,
+    call: Annotated[str, Query(min_length=1, max_length=20)],
+    operation: Annotated[uuid.UUID | None, Query()] = None,
+) -> list[CarriedOut]:
+    """What ``call`` sent in earlier contest QSOs that it probably sends again.
+
+    Serial numbers and signal reports are never carried over. Any operator's
+    QSOs count: the log is the whole station's.
+    """
+    _require(conn, who, Permission.VIEW)
+    found = _overlay(conn, overlay_id)
+    if found.contest_id is None or found.exchange is None:
+        return []
+    earlier = [
+        Earlier(
+            qso_id=v.qso_id,
+            fields=_fields_of(v.record),
+            qso_start=v.qso_start,
+            operator=v.operator,
+        )
+        for v in LogStore(conn).contests_with(call, operation=operation)
+    ]
+    return [
+        CarriedOut(
+            box=c.box,
+            field=c.field,
+            label=c.label,
+            value=c.value,
+            source=c.source,
+            qso_id=c.earlier.qso_id,
+            qso_start=c.earlier.qso_start,
+            band=c.earlier.fields.get("BAND", "").strip().lower() or None,
+            contest_id=c.earlier.fields.get("CONTEST_ID", "").strip(),
+        )
+        for c in carried_exchange(found, earlier, operation)
     ]
 
 
