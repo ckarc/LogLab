@@ -16,6 +16,12 @@ docker compose -f /opt/lablog/deploy/kiosk/compose.yaml exec engine lablog-opera
 
 - The Engine answers on port 8073 on every address; PostgreSQL only on
   127.0.0.1. Both start again when the box boots.
+- `https://10.73.10.10:8073` works too, on the same port, so there is nothing
+  to open in a firewall. Each PC or tablet is set up for it once, in LabLog
+  under Menu > Connections > Secure address for this computer; LabLog then
+  opens and reloads there even while this box is down. The certificate they
+  trust is in the Docker volume `lablog_state`: keep it, or every PC needs
+  setting up again.
 - The database password is made on the first run and kept in
   `deploy/kiosk/.env`, readable only by the kiosk's user. The log lives in
   the Docker volume `lablog_db`.

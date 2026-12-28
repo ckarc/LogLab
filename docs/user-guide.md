@@ -41,6 +41,14 @@ beta.
 
 To leave, open **Menu** and click **Sign out** at the bottom.
 
+### On the FieldLab network
+
+In FieldLab, set each computer or tablet up once under **Menu > Connections >
+Secure address for this computer**: download LabLog's certificate and follow
+the steps shown. After that LabLog moves to its `https://` address by itself
+(you sign in there once more), and the page can be opened or reloaded even
+while the server is down. Bookmark that address.
+
 ## The page
 
 The top bar shows LabLog, who you are and where (like `K9KSU at home`), and
@@ -54,7 +62,7 @@ maps, Operation stats and On air.
 **Menu** opens a short list of headings. Click one to open it:
 
 - **Operation**: which operation you are logging in, setting one up, and
-  importing an ADIF file.
+  importing an ADIF file, and exporting the log.
 - **Appearance and layout**: Auto, Light or Dark; unlocking the boxes to
   move them; choosing which boxes show.
 - **Connections**: your QRZ.com lookup and logbook, LoTW, and the US and
@@ -66,7 +74,9 @@ maps, Operation stats and On air.
 ### Arranging the boxes
 
 The layout is yours. It is saved with your callsign, so it follows you to
-any computer you sign in on.
+any computer you sign in on. LabLog keeps one for each kind of operation: the
+next Winter Field Day opens the way you left the last one. The first time you
+use a kind of operation, the page stays the way you had it most recently.
 
 1. Open **Menu > Appearance and layout** and click **🔓 Unlock to move
    boxes**.
@@ -105,6 +115,11 @@ The **⧉** at the top right of a box opens it in a window of its own, to drag
 onto a second screen. The main page then says the box is in its own window,
 with **Bring it back**.
 
+You can have several maps out at once, such as Sections on one screen and
+World on another. Pop out the Map, then click **⧉** in its window, or **Open
+another map** on the main page. Each window keeps the map you pick in it.
+LabLog keeps up to four windows going beside the main page.
+
 ## Logging a QSO
 
 The **New QSO** box is where you type.
@@ -124,8 +139,10 @@ The **New QSO** box is where you type.
    **No radio connected?** Type the frequency, band or mode in the **Call**
    box and press Enter, Space or Tab: `14250` or `14.250`, `40m` or just
    `40`, `CW` or `SSB`. The boxes change, the Call box empties for the next
-   call, and nothing is stored. The frequency stays for the next QSO until you
-   change it or the band. This sets what LabLog logs; it doesn't tune a radio.
+   call, and nothing is stored. The next QSO starts on the same frequency,
+   band and mode as the last one from this computer, even after a reload; a
+   frequency carried over says **last QSO**. This sets what LabLog logs; it
+   doesn't tune a radio.
 4. Press **Enter** or click **Store QSO**. In a contest, **Tab** out of the
    last exchange box (Section in Field Day and Winter Field Day) stores the
    QSO too. **Shift+Tab** goes back without storing.
@@ -141,9 +158,30 @@ clears for the next one.
 - If the server can't be reached, a **Not logged yet** panel appears in the
   corner. Your browser keeps those QSOs and sends them by itself when it
   can; **Send now** tries straight away. Nothing is lost and nothing is
-  logged twice. Don't close the browser's data while QSOs are waiting there.
+  logged twice. Don't clear the browser's data while QSOs are waiting there.
+- While the server can't be reached, the Log and the dupe warning go on
+  working from a copy of the current operation's log that your browser keeps
+  by itself (with no operation, the latest 100 QSOs and any not yet uploaded
+  to QRZ or LoTW); both say so. QSOs other stations log meanwhile aren't in it
+  until the server is back. You can't edit a QSO until then either.
 - In a contest, a **dupe** shows a warning under the form. It is a warning:
   you can still store the QSO.
+
+### A station you've worked before
+
+In a contest, once you leave the Call box LabLog looks for what that station
+sent before: first in this operation, by any operator, then in the same contest
+in earlier years. A section, state, zone or check can also come from another
+contest. Signal reports and serial numbers are never filled in.
+
+What it finds is **not what you heard**, so it shows in slanted text with a
+dashed outline, and a line under the form says which QSO it is from.
+
+- If it's right, just go on: **Tab** or **Enter** in the box confirms it.
+- If it's wrong, type over it.
+- A QSO isn't stored while a value is still unconfirmed. Enter takes you to
+  the next one. With a mouse or a finger, a second press of **Store QSO**
+  confirms them all.
 
 ### Fixing your last QSO
 
@@ -169,6 +207,27 @@ mouse.
 
 If you close the page with a contact half typed, or a change not saved, your
 browser asks first.
+
+### Country and zones
+
+As you type a call, a line under it shows its country, CQ zone and ITU zone,
+like "Federal Republic of Germany · CQ 14 · ITU 28 · from the call". LabLog
+works them out itself, with no internet, and adds them to the QSO when you
+store it, whether you typed it or a program such as WSJT-X sent it.
+
+- For US and Canadian calls it uses the state on the QSO or the license, not
+  just the number in the call: K9KSU is in Kansas, so ITU zone 7, not 8. A
+  zone it can't be sure of is left empty.
+- They are worked out, not heard, and LabLog always says so: they are in
+  slanted grey text in the Log and in a QSO's details. Type over one and it
+  becomes yours. Fix a wrong call and they are worked out again.
+- In **CQ WW and IARU HF** the zone is what the other station sends you.
+  There LabLog never logs its own guess: it offers the zone in its box as not
+  heard yet, and you confirm it or type what you heard.
+- QSOs already in the log, and QSOs from an imported file, are left as they are.
+
+The country list is Jim Reisert AD1C's Country Files
+(country-files.com). It comes with LabLog and is renewed with LabLog updates.
 
 ## Station profile
 
@@ -235,6 +294,33 @@ operation.
 
 ![Import an ADIF file](images/guide/import.webp)
 
+### Exporting the log
+
+**Menu > Operation > Export the log** saves a file on your computer. Pick an
+operation (ended ones are there too, and under **Ended operations**), your
+own QSOs, or the whole log.
+
+- **ADIF** (.adi) holds every field of every QSO, for another logging
+  program or as your own copy. Tick **Only the QSOs I made** to take home
+  just yours after a club event.
+- **PDF** is a report to print or keep: the totals and score, QSOs per hour,
+  bands and modes, operators, and a map of the sections, zones or places
+  worked, then every QSO. It is made on your own LabLog, with no internet.
+- **Cabrillo** (.log) is the file a contest takes as your entry, so it is
+  offered only for a contest operation. LabLog writes the exchange from the
+  log and asks for the rest, like your power. Winter Field Day's score is
+  filled in; for other contests type yours, or leave it empty.
+
+LabLog never sends the file anywhere. **Where to send it** opens the
+contest's own page. (ARRL takes the Field Day file in place of a dupe sheet;
+the entry itself is the summary you fill in there.)
+
+After a Cabrillo file is made, or with **Check only**, LabLog lists the QSOs
+that need a look. A QSO that is missing part of its exchange, or was made
+outside the contest's hours, bands or modes, is marked in the file so the
+contest skips it. Click its call to put it right, then export again. Dupes
+stay in, as contests ask.
+
 ## Operations and overlays
 
 An **operation** is one event or one way of logging: Field Day under a club
@@ -255,6 +341,26 @@ LabLog:
 
 With no operation picked, you log everyday QSOs as your own call.
 
+### Quick start
+
+**Quick start** opens after you sign in when you are not already in an
+operation. It asks where you want to log:
+
+- **Join an operation**: every operation that is set up is listed, with the
+  ones on now first. Click one and you are in it. If it has a GOTA station,
+  Quick start asks which station you are sitting at.
+- **Start an operation** (administrators): five short steps, one question at
+  a time: the event, its hours, its name and station call, what you send and
+  the bands and modes, then a last look before it starts. Everyone else can
+  start one under their own call, for a park, a contest or practice.
+- **Everyday logging**: no operation, just your own call.
+
+It ends by showing the call you are logging as, what you send, and how to log
+a QSO. Untick **Show this when I sign in** to stop it opening by itself; it
+stays at **Menu > Operation > Quick start**.
+
+![Quick start](images/guide/quickstart.webp)
+
 ### Serial numbers
 
 In a contest that numbers its QSOs, New QSO shows **Send** and the number to
@@ -274,6 +380,8 @@ shown, and the next number appears.
   as the other station's serial number.
 
 ### Setting up a practice operation
+
+Quick start walks you through this. To do it all on one form instead:
 
 1. **Menu > Operation > Set up an operation**.
 2. Pick the **Overlay**, give it a **Name**, and use your own callsign as the
@@ -307,8 +415,8 @@ your QSOs today, this week and this year (UTC; weeks start Monday), all
 time, the US states and the countries you've worked. Open its bar for bands
 and modes, the states (and, near the end, the ones you still need) and the
 countries. States and countries come from each QSO's State, DXCC and Country
-as logged; a QSO that names no country isn't counted, since LabLog doesn't
-guess a country from the call.
+fields. Where LabLog worked the country out from the call, the box says for
+how many QSOs; a QSO that names no country isn't counted.
 
 If you don't see it, turn it on under **Menu > Appearance and layout >
 Choose which boxes show**.
@@ -454,8 +562,6 @@ your way.
   been tested yet. It's not part of this beta round.
 - **Phones**: LabLog is laid out for a computer or tablet. A phone works but
   is cramped.
-- **No Cabrillo export** for contest submissions yet. ADIF export isn't in
-  the web page yet either.
 - The beta server is a test machine. Its log may be reset, so don't make
   it the only copy of real QSOs.
 - Tablet taps for folding boxes are new and haven't had much use.

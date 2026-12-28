@@ -34,6 +34,7 @@ import psycopg
 from loglab_engine.adif import AdifDocument, Field, Record, write_adi
 from loglab_engine.callbook.qrz import QrzReplyError, QrzUnreachableError, clean_text
 from loglab_engine.callbook.qrz_logbook import InsertOutcome, QrzKeyError, QrzLogbookClient
+from loglab_engine.reference.from_call import without_worked_out
 from loglab_engine.store import LogStore, connect
 from loglab_engine.store.qrz_logbook import Logbook, LogbookStore, PendingQso
 
@@ -56,16 +57,21 @@ class BookState:
 
 
 def _adif(record: Record, book_call: str) -> str:
-    """One QSO as an ADIF record, naming the logbook's callsign if it does not already."""
-    fields = record.fields
+    """One QSO as an ADIF record, naming the logbook's callsign if it does not already.
+
+    What LabLog worked out from the call stays here: QRZ.com works out a call's
+    country and zones itself, and could not tell LabLog's from logged ones.
+    """
+    fields = without_worked_out(record).fields
     if not any(f.name.upper() == "STATION_CALLSIGN" for f in fields):
         fields = (*fields, Field("STATION_CALLSIGN", book_call))
     return write_adi(AdifDocument(None, (Record(fields),))).decode("utf-8").strip()
 
 
 def _without_lotw(record: Record) -> list[tuple[str, str]]:
-    """The record's fields, leaving out the LOTW_ fields LabLog's LoTW sending writes."""
-    return [(f.key, f.value) for f in record.fields if not f.key.startswith("LOTW_")]
+    """The record's fields as sent, without the LOTW_ fields LabLog's LoTW sending writes."""
+    fields = without_worked_out(record).fields
+    return [(f.key, f.value) for f in fields if not f.key.startswith("LOTW_")]
 
 
 class LogbookSync:

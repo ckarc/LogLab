@@ -35,8 +35,18 @@ def test_a_zone_from_its_field(kind: ZoneKind, value: str, zone: int | None) -> 
 
 def test_tallying_zones() -> None:
     """Values that name the same zone add up; the rest are reported, not dropped."""
-    tally = tally_zones("cq", {"4": 2, "04": 1, "5": 1, "": 3, "dx": 1, "99": 2})
-    assert tally.worked == {4: 3, 5: 1}
+    counts: dict[tuple[str, ...], int] = {
+        ("4", ""): 2,
+        ("04", "COUNTRY DXCC ITUZ"): 1,
+        ("4", "DXCC CQZ"): 5,
+        ("5", ""): 1,
+        ("", ""): 3,
+        ("dx", ""): 1,
+        ("99", ""): 2,
+    }
+    tally = tally_zones("cq", counts)
+    assert tally.worked == {4: 8, 5: 1}
+    assert tally.worked_out == {4: 5}  # those whose CQZ came from the call
     assert tally.unrecognized == {"DX": 1, "99": 2}
     assert tally.without_zone == 3
 

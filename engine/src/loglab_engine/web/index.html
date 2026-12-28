@@ -15,45 +15,56 @@
   <link rel="stylesheet" href="/static/maps.css">
   <link rel="stylesheet" href="/static/lotw.css">
   <link rel="stylesheet" href="/static/overlay.css">
+  <link rel="stylesheet" href="/static/quickstart.css">
   <link rel="stylesheet" href="/static/overlay-editor.css">
   <link rel="stylesheet" href="/static/profile.css">
+  <link rel="stylesheet" href="/static/place.css">
   <link rel="stylesheet" href="/static/stats.css">
   <link rel="stylesheet" href="/static/objectives.css">
   <link rel="stylesheet" href="/static/licenses.css">
+  <link rel="stylesheet" href="/static/secure.css">
   <link rel="stylesheet" href="/static/parks.css">
   <link rel="stylesheet" href="/static/picklist.css">
   <link rel="stylesheet" href="/static/navigator.css">
+  <link rel="stylesheet" href="/static/carried.css">
   <link rel="stylesheet" href="/static/radio.css">
   <link rel="stylesheet" href="/static/agents.css">
   <link rel="stylesheet" href="/static/lab-stock.css">
   <link rel="stylesheet" href="/static/lab-profiles.css">
   <link rel="stylesheet" href="/static/import.css">
+  <link rel="stylesheet" href="/static/export.css">
   <script src="/static/adif-fields.js" defer></script>
+  <script src="/static/offline.js" defer></script>
   <script src="/static/app.js" defer></script>
   <script src="/static/lookup.js" defer></script>
   <script src="/static/maps.js" defer></script>
   <script src="/static/lotw.js" defer></script>
   <script src="/static/picklist.js" defer></script>
   <script src="/static/overlay.js" defer></script>
+  <script src="/static/quickstart.js" defer></script>
   <script src="/static/serial.js" defer></script>
   <script src="/static/navigator.js" defer></script>
   <script src="/static/reports.js" defer></script>
   <script src="/static/overlay-editor.js" defer></script>
   <script src="/static/profile.js" defer></script>
+  <script src="/static/place.js" defer></script>
   <script src="/static/stats.js" defer></script>
   <script src="/static/onair.js" defer></script>
   <script src="/static/objectives.js" defer></script>
   <script src="/static/radio.js" defer></script>
   <script src="/static/live.js" defer></script>
   <script src="/static/keyed.js" defer></script>
+  <script src="/static/carried.js" defer></script>
   <script src="/static/agents.js" defer></script>
   <script src="/static/lab-stock.js" defer></script>
   <script src="/static/lab-profiles.js" defer></script>
   <script src="/static/cleanup.js" defer></script>
   <script src="/static/demo.js" defer></script>
+  <script src="/static/secure.js" defer></script>
   <script src="/static/licenses.js" defer></script>
   <script src="/static/parks.js" defer></script>
   <script src="/static/import.js" defer></script>
+  <script src="/static/export.js" defer></script>
 </head>
 <body>
   <header class="bar">
@@ -89,7 +100,7 @@
       </svg>
       <h1>Sign in</h1>
       <form id="sign-in-form" autocomplete="off">
-        <label>Callsign <input name="callsign" required maxlength="20" autocapitalize="characters" spellcheck="false"></label>
+        <label>Callsign <input data-call name="callsign" required maxlength="20" autocapitalize="characters" spellcheck="false"></label>
         <label>PIN or passphrase <input name="secret" type="password" required maxlength="128"></label>
         <label>Station <input name="station" required maxlength="64" placeholder="e.g. shack or fd-2" spellcheck="false"></label>
         <button type="submit">Sign in</button>
@@ -113,12 +124,12 @@
         <h2><span id="entry-title">New QSO <span class="hint">all times UTC</span></span><span id="revise-what" aria-live="polite"></span> <span class="qso-nav"><button type="button" id="nav-older" class="small secondary" aria-label="Back to your last QSO, to fix it">◀</button><button type="button" id="nav-newer" class="small secondary" aria-label="Forward, and back to New QSO">▶</button></span> <span id="radio-label" class="radio-label" hidden></span></h2>
         <form id="entry" autocomplete="off">
           <div class="grid">
-            <label class="wide">Call <span class="zero-field"><input name="CALL" required maxlength="20" autocapitalize="characters" spellcheck="false"><span class="zero-mirror" aria-hidden="true"></span></span></label>
+            <label class="wide">Call <span class="zero-field"><input name="CALL" required maxlength="20" autocapitalize="characters" spellcheck="false"><span class="zero-mirror" aria-hidden="true"></span></span><span id="call-place" class="call-place hint" aria-live="polite"></span></label>
             <label>Date (UTC) <input name="QSO_DATE" type="date" required></label>
             <label>Time (UTC) <span class="row"><input name="TIME_ON" required maxlength="5" inputmode="numeric" pattern="([01][0-9]|2[0-3]):?[0-5][0-9]" placeholder="HHMM" title="24-hour UTC time, like 1805"><button type="button" id="now" class="link" tabindex="-1" title="Fill in the current UTC date and time">Now</button></span></label>
             <label>Band <select name="BAND" required></select></label>
             <label>Mode <select name="MODE" required></select></label>
-            <label>Freq (MHz) <span id="freq-from-radio" class="from-radio" title="Filled in from the radio; type here to use your own" hidden>from radio</span><input name="FREQ" inputmode="decimal" maxlength="12"></label>
+            <label>Freq (MHz) <span id="freq-from-last" class="from-last" title="Carried over from this computer's last QSO; no radio is reporting. Type here to change it" hidden>last QSO</span><span id="freq-from-radio" class="from-radio" title="Filled in from the radio; type here to use your own" hidden>from radio</span><input name="FREQ" inputmode="decimal" maxlength="12"></label>
             <label>RST sent <input name="RST_SENT" maxlength="8"></label>
             <label>RST rcvd <input name="RST_RCVD" maxlength="8"></label>
             <label>Name <input name="NAME" maxlength="60"></label>
@@ -148,6 +159,7 @@
         </form>
         <p id="nav-note" class="hint" aria-live="polite" hidden></p>
         <p id="quit-note" class="hint" hidden>In Firefox on Linux, Ctrl+Q closes the browser. Use Page Up here to go back to your last QSO. To turn that key off, open about:config, find browser.quitShortcut.disabled and set it to true. <button type="button" id="quit-note-hide" class="link" tabindex="-1">Don't show again</button></p>
+        <p id="carried-note" class="carried-note" aria-live="polite" hidden></p>
         <p id="dupe-note" class="dupe-note" aria-live="polite" hidden></p>
         <p id="stored" class="notice" hidden></p>
       </section>
@@ -209,7 +221,7 @@
           </div>
         </div>
         <div id="log-filters" class="filters" hidden>
-          <input id="search" type="search" placeholder="Find a call" aria-label="Find a call" maxlength="20" spellcheck="false">
+          <input data-call id="search" type="search" placeholder="Find a call" aria-label="Find a call" maxlength="20" spellcheck="false">
           <label class="inline"><input id="show-deleted" type="checkbox"> Show deleted</label>
         </div>
         <div id="op-tally" class="op-tally" hidden></div>
@@ -363,9 +375,11 @@
         <label class="op-choice">Log as <select id="op-choice"></select></label>
         <label class="inline" id="op-gota-row" hidden><input type="checkbox" id="op-gota"> This is the GOTA station <span id="op-gota-call" class="hint"></span></label>
         <div class="menu-items">
+          <button type="button" id="quickstart-open" class="link">Quick start: join or start an operation</button>
           <button type="button" id="op-new" class="link">Set up an operation</button>
           <button type="button" id="op-edit" class="link" hidden>Change or end this operation</button>
           <button type="button" id="import-open" class="link">Import an ADIF file</button>
+          <button type="button" id="export-open" class="link">Export the log (PDF, ADIF, Cabrillo)</button>
         </div>
         <details id="op-ended" hidden>
           <summary>Ended operations</summary>
@@ -399,6 +413,7 @@
           <button type="button" class="link" data-menu-opens="lotw-open">LoTW</button>
           <button type="button" class="link" id="licenses-open">US and Canada call lists</button>
           <button type="button" class="link" id="parks-open">POTA park list</button>
+          <button type="button" class="link" id="secure-open" hidden>Secure address for this computer</button>
         </div>
       </div>
     </details>
@@ -430,12 +445,14 @@
 
   <dialog id="op-dialog" class="card qrz-dialog op-dialog" aria-labelledby="op-title">
     <h2 id="op-title">Set up an operation</h2>
-    <p class="hint">An operation is one use of an overlay, like Field Day under the club call. Every operator signs in as themselves and picks it from the Menu; each QSO is logged as the station call, with the operator noted on it.</p>
+    <p id="qs-step" class="qs-step" aria-live="polite" hidden></p>
+    <p id="op-intro" class="hint">An operation is one use of an overlay, like Field Day under the club call. Every operator signs in as themselves and picks it from the Menu; each QSO is logged as the station call, with the operator noted on it.</p>
     <form id="op-form" autocomplete="off">
-      <label>Overlay <select name="overlay"></select></label>
+      <div id="qs-events" class="qs-events" role="radiogroup" aria-labelledby="op-title" hidden></div>
+      <label id="op-overlay-field">Overlay <select name="overlay"></select></label>
       <p id="op-summary" class="hint"></p>
       <label>Name <input name="name" required maxlength="60" placeholder="e.g. Field Day 2027"></label>
-      <label>Station call <input name="station_call" required maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="the club call, or your own"></label>
+      <label>Station call <input data-call name="station_call" required maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="the club call, or your own"></label>
       <div class="op-hours" id="op-hours">
         <label>Starts on (UTC) <input name="starts_day" type="date"></label>
         <label>at <input name="starts_time" maxlength="5" inputmode="numeric" placeholder="HHMM, like 1800"></label>
@@ -445,17 +462,32 @@
       <p id="op-when" class="hint" aria-live="polite"></p>
       <p id="op-period" class="hint"></p>
       <label class="inline" id="op-practice-field"><input type="checkbox" name="practice"> Practice: for trying LabLog. Its QSOs never go to LoTW or QRZ.com. This can't be changed later.</label>
-      <label id="op-gota-field">GOTA call <input name="gota_call" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="optional; must differ from the station call"></label>
+      <label id="op-gota-field">GOTA call <input data-call name="gota_call" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="optional; must differ from the station call"></label>
       <div id="op-sent"></div>
       <div id="op-limits"></div>
+      <dl id="qs-review" class="qs-facts" hidden></dl>
       <div class="actions">
-        <button type="submit">Save</button>
+        <button type="button" id="qs-back" class="secondary" hidden>Back</button>
+        <button type="submit" id="op-save">Save</button>
         <button type="button" id="op-end" class="danger" hidden>End this operation</button>
         <button type="button" id="op-archive" class="danger" hidden>Archive</button>
         <button type="button" id="op-cancel" class="secondary">Cancel</button>
       </div>
       <p class="error" role="alert"></p>
     </form>
+  </dialog>
+
+  <!-- Quickstart: join an operation, or start one. Starting one steps through
+       the set-up form above, a part at a time (quickstart.js). -->
+  <dialog id="quickstart" class="card qrz-dialog quickstart" aria-labelledby="qs-title">
+    <h2 id="qs-title" tabindex="-1"></h2>
+    <p id="qs-lead" class="hint"></p>
+    <div id="qs-body"></div>
+    <p id="qs-error" class="error" role="alert"></p>
+    <div class="qs-foot">
+      <label class="inline"><input type="checkbox" id="qs-again"> Show this when I sign in</label>
+      <button type="button" id="qs-close" class="secondary small">Close</button>
+    </div>
   </dialog>
 
   <dialog id="import-dialog" class="card qrz-dialog import-dialog" aria-labelledby="import-title">
@@ -479,6 +511,54 @@
     </form>
   </dialog>
 
+  <dialog id="export-dialog" class="card qrz-dialog export-dialog" aria-labelledby="export-title">
+    <h2 id="export-title">Export</h2>
+    <form id="export-form" autocomplete="off">
+      <label>What to export <select name="what"></select></label>
+      <fieldset id="export-formats" class="export-formats">
+        <legend>File</legend>
+        <label class="inline" id="export-contest-row" hidden><input type="radio" name="format" value="cabrillo"> Cabrillo: the contest entry file</label>
+        <label class="inline"><input type="radio" name="format" value="adif" checked> ADIF: for other logging programs</label>
+        <label class="inline"><input type="radio" name="format" value="pdf"> PDF: a report to print or keep</label>
+      </fieldset>
+      <div id="export-plain">
+        <p class="hint" id="export-pdf-about" hidden>The PDF starts with the totals, charts and a map, then lists every QSO. Deleted QSOs are left out.</p>
+        <p class="hint" id="export-adif-about">An ADIF file (.adi) holds every field of every QSO, for another logging program or as your own copy. Deleted QSOs are left out.</p>
+        <label class="inline" id="export-mine-row" hidden><input type="checkbox" name="mine"> Only the QSOs I made</label>
+      </div>
+      <div id="export-cabrillo" hidden>
+        <div id="export-about"></div>
+        <div class="export-grid">
+          <label id="export-gota-row" hidden>Station <select name="gota"><option value=""></option><option value="gota"></option></select></label>
+          <label>Section, or DX <input name="location" required maxlength="8" autocapitalize="characters" spellcheck="false" placeholder="like KS"></label>
+          <label>Claimed score <input name="claimed_score" inputmode="numeric" pattern="[0-9]{1,12}" placeholder="optional, like 1312"></label>
+        </div>
+        <div id="export-categories" class="export-grid"></div>
+        <label class="inline" id="export-fill-row"><input type="checkbox" name="fill_reports"> I sent 59 or 599 on every QSO where no sent report is logged</label>
+        <div class="export-grid">
+          <label>Club <input name="club" maxlength="75" placeholder="optional"></label>
+          <label>Your name <input name="entrant" maxlength="75" placeholder="contact person"></label>
+          <label>Email <input name="email" type="email" maxlength="75" spellcheck="false"></label>
+        </div>
+        <details class="export-more">
+          <summary>Mailing address and comments</summary>
+          <label>Address <textarea name="address" rows="3" maxlength="280"></textarea></label>
+          <label>Comments for the contest <textarea name="comments" rows="3" maxlength="5000"></textarea></label>
+        </details>
+        <p class="hint">LabLog only makes the file; you send it in. <a id="export-submit" class="link" target="_blank" rel="noopener noreferrer">Where to send it</a></p>
+      </div>
+      <div class="actions">
+        <button type="submit">Download</button>
+        <button type="submit" id="export-check" class="secondary" hidden>Check only</button>
+        <button type="button" id="export-close" class="secondary">Close</button>
+      </div>
+      <p id="export-result" class="notice" aria-live="polite" hidden></p>
+      <ul id="export-problems" class="export-list"></ul>
+      <ul id="export-notes" class="export-list"></ul>
+      <p class="error" role="alert"></p>
+    </form>
+  </dialog>
+
   <dialog id="qrz-dialog" class="card qrz-dialog">
     <h2>QRZ.com</h2>
     <form id="qrz-book-form" method="dialog" autocomplete="off">
@@ -486,7 +566,7 @@
       <p class="hint">Each QSO you log from now on is copied to your QRZ logbook, and edits and deletes follow it. Use the API key from your logbook's settings on QRZ.com. With no internet, QSOs wait in LabLog and go out when QRZ.com can be reached; logging never waits on it.</p>
       <p id="qrz-book-state" class="hint"></p>
       <label>Logbook API key <input name="api_key" required minlength="8" maxlength="64" spellcheck="false" placeholder="ABCD-1234-EF56-7890"></label>
-      <label>Logbook callsign <input name="book_call" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="your own call, or a club call"></label>
+      <label>Logbook callsign <input data-call name="book_call" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="your own call, or a club call"></label>
       <div class="actions">
         <button type="submit" value="save">Save key</button>
         <button type="button" id="qrz-book-remove" class="danger" hidden>Stop sending</button>
@@ -599,6 +679,46 @@
     <div class="actions">
       <button type="button" id="cleanup-clear" class="danger" disabled>Clear them</button>
       <button type="button" id="cleanup-close" class="secondary">Close</button>
+    </div>
+    <p class="error" role="alert"></p>
+  </dialog>
+
+  <dialog id="secure-dialog" class="card qrz-dialog secure-dialog" aria-labelledby="secure-title">
+    <h2 id="secure-title">Secure address for this computer</h2>
+    <p id="secure-state" class="hint"></p>
+    <div id="secure-steps">
+      <p><a href="/api/v1/secure-address/certificate" download="LabLog.crt">Download LabLog's certificate</a></p>
+      <p class="hint">If the browser warns about the download, choose <strong>Keep</strong>. Then, once on each computer or tablet:</p>
+      <details open>
+        <summary>Windows</summary>
+        <ol>
+          <li>Open the downloaded <strong>LabLog.crt</strong> and press <strong>Install Certificate…</strong></li>
+          <li>Leave <strong>Current User</strong> picked and press <strong>Next</strong>.</li>
+          <li>Pick <strong>Place all certificates in the following store</strong>, press <strong>Browse…</strong>, pick <strong>Trusted Root Certification Authorities</strong> and press <strong>OK</strong>.</li>
+          <li>Press <strong>Next</strong>, then <strong>Finish</strong>, and answer <strong>Yes</strong>.</li>
+          <li>Close every browser window and open LabLog again.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>iPad or iPhone</summary>
+        <ol>
+          <li>Do the download in Safari and allow it.</li>
+          <li>In Settings, tap <strong>Profile Downloaded</strong>, then <strong>Install</strong>.</li>
+          <li>In Settings &gt; General &gt; About &gt; <strong>Certificate Trust Settings</strong>, turn LabLog on.</li>
+        </ol>
+      </details>
+      <details>
+        <summary>Android</summary>
+        <ol>
+          <li>In Settings, search for <strong>CA certificate</strong> and tap it.</li>
+          <li>Tap <strong>Install anyway</strong> and pick <strong>LabLog.crt</strong>.</li>
+        </ol>
+      </details>
+      <p class="hint">The certificate works only for addresses on a local network, never for a website. It is named <strong id="secure-name"></strong>, with SHA-256 fingerprint <span id="secure-fingerprint" class="secure-fingerprint"></span></p>
+    </div>
+    <div class="actions">
+      <button type="button" id="secure-try">Try the secure address</button>
+      <button type="button" id="secure-close" class="secondary">Close</button>
     </div>
     <p class="error" role="alert"></p>
   </dialog>

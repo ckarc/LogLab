@@ -63,10 +63,10 @@ def _zones(client: TestClient, headers: dict[str, str], **params: str) -> dict[s
     return body
 
 
-def _counts(body: dict[str, object]) -> dict[int, int]:
+def _counts(body: dict[str, object], key: str = "qsos") -> dict[int, int]:
     zones = body["zones"]
     assert isinstance(zones, list)
-    return {z["zone"]: z["qsos"] for z in zones if z["qsos"]}
+    return {z["zone"]: z[key] for z in zones if z[key]}
 
 
 def test_cq_zones(client: TestClient, k9ksu: dict[str, str]) -> None:
@@ -80,10 +80,11 @@ def test_cq_zones(client: TestClient, k9ksu: dict[str, str]) -> None:
     assert body["kind"] == "cq"
     assert body["field"] == "CQZ"
     assert len(body["zones"]) == 40  # type: ignore[arg-type]
-    assert _counts(body) == {14: 2, 25: 1}
-    assert body["worked"] == 2
+    assert _counts(body) == {5: 1, 14: 2, 25: 1}  # W1AW gave none: worked out from the call
+    assert _counts(body, "worked_out") == {5: 1}
+    assert body["worked"] == 3
     assert body["unrecognized"] == [{"value": "77", "qsos": 1}]
-    assert body["without_zone"] == 1
+    assert body["without_zone"] == 0
 
 
 def test_itu_zones(client: TestClient, k9ksu: dict[str, str]) -> None:

@@ -115,6 +115,87 @@
       "dupes"
     ]
   },
+  "cabrillo": {
+    "sent": [
+      {"fields": ["RST_SENT"], "label": "Report sent", "width": 3},
+      {"fields": ["MY_CQ_ZONE"], "label": "CQ zone sent", "width": 6, "pad": 2}
+    ],
+    "received": [
+      {"fields": ["RST_RCVD"], "label": "Report", "width": 3},
+      {"fields": ["CQZ"], "label": "CQ zone", "width": 6, "pad": 2}
+    ],
+    "categories": [
+      {
+        "key": "operator",
+        "label": "Operators",
+        "choices": [
+          {"value": "SINGLE-OP", "name": "Single operator"},
+          {"value": "MULTI-OP", "name": "Multioperator"},
+          {"value": "CHECKLOG", "name": "Check log: not competing"}
+        ]
+      },
+      {
+        "key": "transmitter",
+        "label": "Transmitters",
+        "choices": [
+          {
+            "value": "ONE",
+            "name": "One",
+            "note": "For Multi-One, CQ wants a 0 (run) or 1 (multiplier) at the end of each QSO line. LabLog doesn't record which it was, so this file leaves it out: add it, or ask CQ."
+          },
+          {
+            "value": "TWO",
+            "name": "Two",
+            "note": "The rules want a log that shows which of the two transmitters made each QSO. LabLog doesn't record that, so this file leaves it out: ask the sponsor, or add 0 or 1 at the end of each QSO line."
+          },
+          {"value": "UNLIMITED", "name": "Unlimited"}
+        ],
+        "when": {"operator": ["MULTI-OP"]}
+      },
+      {
+        "key": "assisted",
+        "label": "Spotting assistance",
+        "choices": [
+          {"value": "NON-ASSISTED", "name": "None used"},
+          {"value": "ASSISTED", "name": "Used: Single Operator Unlimited, or any multioperator entry"}
+        ]
+      },
+      {
+        "key": "band",
+        "label": "Band",
+        "choices": [
+          {"value": "ALL", "name": "All bands"},
+          {"value": "160M", "name": "160 m only"},
+          {"value": "80M", "name": "80 m only"},
+          {"value": "40M", "name": "40 m only"},
+          {"value": "20M", "name": "20 m only"},
+          {"value": "15M", "name": "15 m only"},
+          {"value": "10M", "name": "10 m only"}
+        ]
+      },
+      {
+        "key": "power",
+        "label": "Power",
+        "choices": [
+          {"value": "QRP", "name": "QRP: 5 watts or less"},
+          {"value": "LOW", "name": "Low: 100 watts or less"},
+          {"value": "HIGH", "name": "High: Over 100 watts"}
+        ]
+      },
+      {"key": "mode", "label": "Mode", "choices": [{"value": "CW", "name": "CW"}]},
+      {
+        "key": "overlay",
+        "label": "Overlay",
+        "optional": true,
+        "choices": [
+          {"value": "CLASSIC", "name": "Classic"},
+          {"value": "ROOKIE", "name": "Rookie"},
+          {"value": "YOUTH", "name": "Youth"}
+        ]
+      }
+    ],
+    "submit": "https://cqww.com/logcheck/"
+  },
   "entry": {
     "fields": [
       "CALL",

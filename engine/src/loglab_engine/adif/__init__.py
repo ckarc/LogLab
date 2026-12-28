@@ -13,6 +13,7 @@ from loglab_engine.adif.adi import (
     write_adi,
 )
 from loglab_engine.adif.compare import differences
+from loglab_engine.adif.header import export_header
 from loglab_engine.adif.model import AdifDocument, AdifModelError, Field, Header, Record
 
 __all__ = [
@@ -27,6 +28,7 @@ __all__ = [
     "ParseWarning",
     "Record",
     "differences",
+    "export_header",
     "parse_adi",
     "write_adi",
 ]
