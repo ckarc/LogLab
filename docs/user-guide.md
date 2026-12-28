@@ -105,6 +105,11 @@ The **⧉** at the top right of a box opens it in a window of its own, to drag
 onto a second screen. The main page then says the box is in its own window,
 with **Bring it back**.
 
+You can have several maps out at once, such as Sections on one screen and
+World on another. Pop out the Map, then click **⧉** in its window, or **Open
+another map** on the main page. Each window keeps the map you pick in it.
+LabLog keeps up to four windows going beside the main page.
+
 ## Logging a QSO
 
 The **New QSO** box is where you type.
