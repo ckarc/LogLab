@@ -134,6 +134,21 @@ def test_a_contest_zone_is_only_ever_what_was_received(
     assert received not in heard[MARK].split()
 
 
+def test_a_worked_out_zone_is_not_an_earlier_exchange(
+    client: TestClient, k9ksu: dict[str, str]
+) -> None:
+    """LabLog's own guess on an old QSO is never offered as what the station sent then."""
+    _log(client, k9ksu, _fields("DL1ABC"))
+    ask = "/api/v1/overlays/cq-ww-cw/carried?call="
+    ref = {"id": _contest(client, k9ksu, "iaru-hf", "7"), "gota": False}
+    _log(client, k9ksu, _fields("DL3ABC", ITUZ="28"), operation=ref)  # its CQ zone is worked out
+    assert client.get(f"{ask}DL3ABC", headers=k9ksu).json() == []
+    assert client.get(f"{ask}DL1ABC", headers=k9ksu).json() == []
+    _log(client, k9ksu, _fields("DL4ABC", ITUZ="28", CQZ="14"), operation=ref)
+    [heard] = client.get(f"{ask}DL4ABC", headers=k9ksu).json()
+    assert heard["value"] == "14"
+
+
 def test_a_resent_qso_is_the_same_qso_after_the_lists_change(
     client: TestClient, k9ksu: dict[str, str], conn: psycopg.Connection[TupleRow]
 ) -> None:
