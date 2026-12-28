@@ -278,7 +278,7 @@ RADIO is one of:
 
 With --station, an Agent whose key file is empty or missing asks to join as
 that station, shows a code, and waits for an administrator to approve it in
-LabLog (Menu > Station Agents); the key is then saved in the key file.
+LabLog (Menu > Radios and stations > Station Agents); the key is then saved in the key file.
 
 With --wsjtx, the Agent listens on this computer for WSJT-X (or JTDX) and
 logs each QSO it logs, as the operator signed in to LabLog at this station.

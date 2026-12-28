@@ -9,7 +9,7 @@
 //! be typed on a FieldLab PC:
 //!
 //! - With no key yet, the Agent asks to join, in the background, and an
-//!   administrator approves it once in LabLog (Menu > Station Agents). The
+//!   administrator approves it once in LabLog (Menu > Radios and stations > Station Agents). The
 //!   radio is served all the while; once the key comes, the station starts
 //!   again with the link.
 //! - Where FieldLab's Engine isn't reached (off FieldLab's network, or it
@@ -176,7 +176,7 @@ impl FieldLab {
             self.joining = true;
             println!(
                 "LabLog: asking FieldLab's Engine at {} to let this computer in as station {}.\n\
-                 -> In LabLog, an administrator opens Menu > Station Agents and approves \
+                 -> In LabLog, an administrator opens Menu > Radios and stations > Station Agents and approves \
                  station {}. The radio works meanwhile.",
                 self.base, self.station, self.station
             );

@@ -38,4 +38,4 @@ docker compose -f /opt/lablog/deploy/kiosk/compose.yaml exec engine lablog-opera
 
 FieldLab PCs need no settings for it: the Station Agent links to this Engine
 by itself, as the station named after the computer (`fl-1` on FL-1), and an
-administrator approves it once in LabLog under Menu > Station Agents.
+administrator approves it once in LabLog under Menu > Radios and stations > Station Agents.

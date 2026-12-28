@@ -12,6 +12,7 @@ import pytest
 from fastapi.testclient import TestClient
 from psycopg.types.json import Jsonb
 
+from loglab_engine import about
 from loglab_engine.api import create_app
 from loglab_engine.store import IdentityStore, Permission
 
@@ -584,3 +585,22 @@ def test_a_layout_saved_with_the_ft8_boxes_keeps_everything_else(
     assert saved["modules"][0]["width"] == "half"
     assert saved["tables"] == {"log": log_table}
     assert [m["id"] for m in saved["by_overlay"]["arrl-fd"]["modules"]] == ["map"]
+
+
+def test_about_names_the_build_license_and_credits_without_signing_in(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Anyone can see which build runs, its license and source, and the data's sources (VI)."""
+    about.build.cache_clear()
+    monkeypatch.setenv("LABLOG_BUILD", "d928d21 2026-12-28T01:05:00Z")
+    try:
+        response = client.get("/api/v1/about")
+    finally:
+        about.build.cache_clear()
+    assert response.status_code == 200
+    body = response.json()
+    assert body["commit"] == "d928d21"
+    assert body["built"] == "2026-12-28T01:05:00Z"
+    assert body["license"] == "AGPL-3.0-only"
+    assert body["source"] == "https://github.com/ckarc/loglab"
+    assert any(c["used_for"] == "US calls" for c in body["credits"])

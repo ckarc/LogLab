@@ -129,7 +129,7 @@ pub fn join(
         }
         println!(
             "Waiting to join as station {station}. In LabLog, an administrator opens \
-             Menu > Station Agents and approves code {}.",
+             Menu > Radios and stations > Station Agents and approves code {}.",
             asked.code
         );
         let url = format!("{base}/api/v1/agent/pairings/{}", asked.id);

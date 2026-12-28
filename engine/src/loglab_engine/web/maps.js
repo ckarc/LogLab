@@ -819,7 +819,7 @@
     note.hidden = !unplaced.length && !result.unrecognized.length;
     note.textContent = [
       result.park_list === 0 && unplaced.length
-        ? "LabLog's POTA park list hasn't been loaded yet, so parks can't be placed (Menu, POTA park list)."
+        ? "LabLog's POTA park list hasn't been loaded yet, so parks can't be placed (Menu, Lookup lists, POTA park list)."
         : unplaced.length ? `Not in the park list, so not on the map: ${unplaced.map((p) => p.reference).join(", ")}.` : "",
       result.unrecognized.length ? `Also logged, not a park: ${result.unrecognized.map((u) => `${u.value} (${u.qsos})`).join(", ")}.` : "",
     ].filter(Boolean).join(" ");

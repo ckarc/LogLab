@@ -299,7 +299,7 @@
     home();
   });
 
-  // Closed, the form goes back to how Menu > Set up an operation uses it.
+  // Closed, the form goes back to how Menu > Operation > Set up an operation uses it.
   setupDialog.addEventListener("close", () => {
     if (at < 0) return;
     at = -1;
