@@ -554,10 +554,9 @@ impl Choice {
 /// The side of the tray's icon, in pixels.
 const ICON_SIDE: usize = 32;
 
-/// A Windows icon file (`.ico`) of one round light in `colour` (red, green,
-/// blue), 32 by 32 pixels, its edge smoothed through transparency.
-#[must_use]
-pub fn icon_file(colour: [u8; 3]) -> Vec<u8> {
+/// A Windows icon file (`.ico`), 32 by 32 pixels, of what `pixel` gives for
+/// each column and row, from the top left: red, green, blue and alpha.
+fn icon_of(pixel: impl Fn(usize, usize) -> [u8; 4]) -> Vec<u8> {
     let side = ICON_SIDE;
     let pixels = side * side * 4;
     // The mask: 1 bit a pixel, rows padded to 4 bytes. All clear: the
@@ -582,32 +581,129 @@ pub fn icon_file(colour: [u8; 3]) -> Vec<u8> {
     file.extend_from_slice(&0u32.to_le_bytes());
     file.extend_from_slice(&u32::try_from(pixels + mask).unwrap_or(0).to_le_bytes());
     file.extend_from_slice(&[0; 16]);
-    let [red, green, blue] = colour;
-    let darker = |c: u8| c / 2;
-    let centre = 15.5_f64;
     // Rows go from the bottom up, each pixel blue, green, red, alpha.
     for row in (0..side).rev() {
         for column in 0..side {
-            let dx = u32::try_from(column).map_or(0.0, f64::from) - centre;
-            let dy = u32::try_from(row).map_or(0.0, f64::from) - centre;
-            let distance = (dx * dx + dy * dy).sqrt();
-            let coverage = (14.5 - distance).clamp(0.0, 1.0);
-            // Between 0 and 255 after the clamp, so the cast keeps it whole.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let alpha = (coverage * 255.0).round() as u8;
-            // A darker ring round the edge, so the light shows on any
-            // taskbar.
-            let ring = distance > 11.5;
-            let (r, g, b) = if ring {
-                (darker(red), darker(green), darker(blue))
-            } else {
-                (red, green, blue)
-            };
+            let [r, g, b, alpha] = pixel(column, row);
             file.extend_from_slice(&[b, g, r, alpha]);
         }
     }
     file.extend(std::iter::repeat_n(0, mask));
     file
+}
+
+/// `value` as a byte, rounded, held between 0 and 255.
+fn byte(value: f64) -> u8 {
+    // Between 0 and 255 after the clamp, so the cast keeps it whole.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let byte = value.round().clamp(0.0, 255.0) as u8;
+    byte
+}
+
+/// A pixel's number as a position.
+fn position(pixel: usize) -> f64 {
+    u32::try_from(pixel).map_or(0.0, f64::from)
+}
+
+/// A Windows icon file (`.ico`) of one round light in `colour` (red, green,
+/// blue), its edge smoothed through transparency.
+#[must_use]
+pub fn icon_file(colour: [u8; 3]) -> Vec<u8> {
+    let centre = 15.5_f64;
+    icon_of(|column, row| {
+        let distance = (position(column) - centre).hypot(position(row) - centre);
+        let alpha = byte((14.5 - distance).clamp(0.0, 1.0) * 255.0);
+        // A darker ring round the edge, so the light shows on any taskbar.
+        let [r, g, b] = if distance > 11.5 {
+            colour.map(|c| c / 2)
+        } else {
+            colour
+        };
+        [r, g, b, alpha]
+    })
+}
+
+/// How far `(x, y)` is from the line between `from` and `to`.
+fn from_line((x, y): (f64, f64), from: (f64, f64), to: (f64, f64)) -> f64 {
+    let (along_x, along_y) = (to.0 - from.0, to.1 - from.1);
+    let along =
+        ((x - from.0) * along_x + (y - from.1) * along_y) / (along_x * along_x + along_y * along_y);
+    let along = along.clamp(0.0, 1.0);
+    (x - from.0 - along * along_x).hypot(y - from.1 - along * along_y)
+}
+
+/// The colour of `LabLog`'s logo at `(x, y)` on its 64 by 64 drawing, with a
+/// light in `light` at its lower right; nothing where it is clear. It is the
+/// browser tab's drawing (`engine/src/loglab_engine/web/icons/favicon.svg`):
+/// heavier lines and one arc, to read at 16 pixels.
+fn logo_at(x: f64, y: f64, light: [u8; 3]) -> Option<[f64; 3]> {
+    let from_light = (x - 51.0).hypot(y - 51.0);
+    if from_light <= 12.0 {
+        return Some(light.map(f64::from));
+    }
+    // A clear ring parts the light from the tile on any taskbar.
+    if from_light <= 15.0 {
+        return None;
+    }
+    // The tile: 4 to 60 each way, its corners rounded by 15.
+    let past_x = ((x - 32.0).abs() - 13.0).max(0.0);
+    let past_y = ((y - 32.0).abs() - 13.0).max(0.0);
+    if past_x.hypot(past_y) > 15.0 {
+        return None;
+    }
+    let at = (x, y);
+    let letters = [
+        ((15.0, 13.0), (15.0, 49.0)),
+        ((15.0, 49.0), (31.0, 49.0)),
+        ((29.0, 27.0), (29.0, 39.0)),
+        ((29.0, 39.0), (49.0, 39.0)),
+    ]
+    .iter()
+    .any(|&(from, to)| from_line(at, from, to) <= 4.0);
+    // The arc: a quarter circle of 11 round (37, 27), with round ends.
+    let arc = if x >= 37.0 && y <= 27.0 {
+        ((x - 37.0).hypot(y - 27.0) - 11.0).abs() <= 3.0
+    } else {
+        (x - 37.0).hypot(y - 16.0) <= 3.0 || (x - 48.0).hypot(y - 27.0) <= 3.0
+    };
+    if letters || arc {
+        return Some([255.0; 3]);
+    }
+    // Blue at the top left to violet at the bottom right.
+    let along = ((x + y - 8.0) / 112.0).clamp(0.0, 1.0);
+    let blend = |from: f64, to: f64| from + (to - from) * along;
+    Some([blend(59.0, 138.0), blend(108.0, 77.0), blend(255.0, 255.0)])
+}
+
+/// A Windows icon file (`.ico`) of `LabLog`'s logo with a light in `colour`
+/// (red, green, blue) at its lower right, its edges smoothed.
+#[must_use]
+pub fn logo_icon_file(colour: [u8; 3]) -> Vec<u8> {
+    // Each pixel is the average of 8 by 8 points on the drawing, which is
+    // two units to a pixel.
+    const POINTS: usize = 8;
+    icon_of(|column, row| {
+        let mut sum = [0.0; 3];
+        let mut shown = 0.0;
+        for point in 0..POINTS * POINTS {
+            let across = |pixel: usize, point: usize| {
+                (position(pixel) + (position(point) + 0.5) / position(POINTS)) * 2.0
+            };
+            let x = across(column, point % POINTS);
+            let y = across(row, point / POINTS);
+            if let Some(colour) = logo_at(x, y, colour) {
+                shown += 1.0;
+                for (sum, part) in sum.iter_mut().zip(colour) {
+                    *sum += part;
+                }
+            }
+        }
+        if shown == 0.0 {
+            return [0; 4];
+        }
+        let [r, g, b] = sum.map(|part| byte(part / shown));
+        [r, g, b, byte(shown / position(POINTS * POINTS) * 255.0)]
+    })
 }
 
 /// Quotes `option` for a Windows command line, if it needs it, following
@@ -633,8 +729,8 @@ pub fn quoted(option: &str) -> Result<String, String> {
 mod tests {
     use super::{
         Choice, Grouper, Light, MY_SETUPS, Said, classify, flex_balloon, flex_state, icon_file,
-        log_since, log_tail, newest_first, question_box, quoted, restore_menu, status,
-        track_programs,
+        log_since, log_tail, logo_icon_file, newest_first, question_box, quoted, restore_menu,
+        status, track_programs,
     };
 
     /// Every event `lines` make, in order.
@@ -1011,6 +1107,26 @@ mod tests {
             [0x43, 0xa0, 0x2e, 255],
             "the middle is green"
         );
+    }
+
+    #[test]
+    fn makes_the_logo_with_each_light_in_its_corner() {
+        for light in Light::ALL {
+            let [red, green, blue] = light.colour();
+            let file = logo_icon_file(light.colour());
+            assert_eq!(file.len(), 22 + 40 + 32 * 32 * 4 + 32 * 4);
+            let pixel = |column: usize, row: usize| {
+                let at = 22 + 40 + ((31 - row) * 32 + column) * 4;
+                [file[at], file[at + 1], file[at + 2], file[at + 3]]
+            };
+            assert_eq!(pixel(0, 0)[3], 0, "a corner is clear");
+            assert_eq!(pixel(25, 25), [blue, green, red, 255], "{light:?}");
+            assert_eq!(pixel(7, 15), [255; 4], "the first L is white");
+            assert_eq!(pixel(18, 19), [255; 4], "the second L is white");
+            let [b, _, r, alpha] = pixel(11, 10);
+            assert_eq!((b, alpha), (255, 255), "the tile is blue");
+            assert!(r < 138, "the tile is blue, not white: {r}");
+        }
     }
 
     #[test]

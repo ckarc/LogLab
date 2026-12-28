@@ -210,6 +210,7 @@ from loglab_engine.store.qrz_logbook import LogbookStore, LogbookTakenError
 from loglab_engine.store.radio_setup import MAX_SETTINGS, RadioSetupStore, Reading
 from loglab_engine.store.radio_setup import Radio as KeptRadio
 from loglab_engine.store.radio_setup import Setting as KeptSetting
+from loglab_engine.store.watch import LogWatch
 
 if TYPE_CHECKING:
     from psycopg.rows import TupleRow
@@ -928,6 +929,18 @@ class RigOut(BaseModel):
     radio: RadioOut | None
     problem: str | None
     heard_at: datetime | None
+
+
+class LiveOut(BaseModel):
+    """What is live right now, one line of ``GET /events``.
+
+    ``log`` is a mark that is different after every change to the log, by
+    anyone: a new, edited, deleted, restored or imported QSO. It says only
+    that something changed; read the log to see what.
+    """
+
+    rig: RigOut
+    log: str
 
 
 class PairingAskOut(BaseModel):
@@ -2187,6 +2200,17 @@ def _sync(request: Request) -> LogbookSync:
 Sync = Annotated[LogbookSync, Depends(_sync)]
 
 
+def _watch(request: Request) -> LogWatch:
+    watch: LogWatch = request.app.state.log_watch
+    return watch
+
+
+Watch = Annotated[LogWatch, Depends(_watch)]
+
+# Which mark (LiveOut.log) a list of QSOs was read at.
+LOG_MARK_HEADER: Final = "LabLog-Log-Mark"
+
+
 def _require(conn: psycopg.Connection[TupleRow], who: Actor, permission: Permission) -> None:
     IdentityStore(conn).require(who, permission)
 
@@ -2326,14 +2350,22 @@ def put_layout(body: Layout, who: Signed, conn: Conn) -> LayoutOut:
 
 
 @api.get("/qsos")
-def list_qsos(who: Signed, conn: Conn, query: Annotated[QsoQuery, Query()]) -> list[QsoOut]:
+def list_qsos(
+    who: Signed,
+    conn: Conn,
+    query: Annotated[QsoQuery, Query()],
+    response: Response,
+    watch: Watch,
+) -> list[QsoOut]:
     """Current QSOs, newest first by default.
 
     ``sort`` orders the whole log by a column (``call``, ``band``,
     ``qso_start``, ...) or any ADIF field (``field:FREQ``); ``newest_first``
-    then means descending.
+    then means descending. The ``LabLog-Log-Mark`` header says where the log
+    stood: once ``log`` on ``GET /events`` differs, there is something new.
     """
     _require(conn, who, Permission.VIEW)
+    response.headers[LOG_MARK_HEADER] = watch.mark()  # before the log is read
     found = LogStore(conn).find(
         QsoFilter(
             call=query.call or None,
@@ -3939,20 +3971,18 @@ def get_rig(who: Signed, conn: Conn, rigs: Rigs) -> RigOut:
     return _rig_out(who.station, rigs.current(who.station, datetime.now(UTC)))
 
 
-@api.get("/rig/stream", response_model=None)
-async def stream_rig(
+async def _stream(
     request: Request,
-    max_seconds: Annotated[int, Query(ge=1, le=3600)] = 600,
-    authorization: Annotated[str | None, Header()] = None,
+    authorization: str | None,
+    max_seconds: int,
+    line: Callable[[Actor], BaseModel],
+    version: Callable[[Actor], object],
 ) -> StreamingResponse:
-    """The radio at the signed-in operator's station, live: one JSON line per change.
+    """Send ``line`` as JSON whenever ``version`` changes, and every few seconds regardless.
 
-    Each line is shaped like ``GET /rig``. A line also comes every few seconds
-    when nothing changes. The stream ends after ``max_seconds`` or when the
-    session ends; a client then opens a new one.
+    It ends after ``max_seconds``, or when the session ends or loses ``view``.
     """
     database: str = request.app.state.database
-    rigs: RigBoard = request.app.state.rig
 
     def check() -> Actor:
         with connect(database) as conn:
@@ -3964,7 +3994,7 @@ async def stream_rig(
 
     async def lines() -> AsyncIterator[bytes]:
         started = checked = time.monotonic()
-        seen: tuple[int, bool] | None = None
+        seen: object = None
         said = 0.0
         while time.monotonic() - started < max_seconds:
             if time.monotonic() - checked >= _RECHECK_SECONDS:
@@ -3973,16 +4003,77 @@ async def stream_rig(
                 except (StoreError, HTTPException):
                     return
                 checked = time.monotonic()
-            state = rigs.current(who.station, datetime.now(UTC))
-            now_seen = (rigs.version(who.station), state is None)
+            now_seen = version(who)
             if now_seen != seen or time.monotonic() - said >= _KEEPALIVE_SECONDS:
-                yield (_rig_out(who.station, state).model_dump_json() + "\n").encode()
+                yield (line(who).model_dump_json() + "\n").encode()
                 seen, said = now_seen, time.monotonic()
             if await request.is_disconnected():
                 return
             await asyncio.sleep(_STREAM_POLL_SECONDS)
 
     return StreamingResponse(lines(), media_type="application/x-ndjson")
+
+
+def _rig_now(rigs: RigBoard, who: Actor) -> RigOut:
+    return _rig_out(who.station, rigs.current(who.station, datetime.now(UTC)))
+
+
+def _rig_version(rigs: RigBoard, who: Actor) -> tuple[int, bool]:
+    heard = rigs.current(who.station, datetime.now(UTC)) is not None
+    return rigs.version(who.station), heard
+
+
+StreamSeconds = Annotated[int, Query(ge=1, le=3600)]
+
+
+@api.get("/events", response_model=None)
+async def stream_events(
+    request: Request,
+    rigs: Rigs,
+    watch: Watch,
+    max_seconds: StreamSeconds = 600,
+    authorization: Annotated[str | None, Header()] = None,
+) -> StreamingResponse:
+    """Everything live, on one connection: one JSON line (``LiveOut``) per change.
+
+    ``rig`` is the radio at the signed-in operator's station, shaped like
+    ``GET /rig``. ``log`` is a mark that changes as soon as anyone, at any
+    station, changes the log; when it differs from the ``LabLog-Log-Mark``
+    header the log was last read with, read it again. A line also comes every
+    few seconds when nothing changes. The stream ends after ``max_seconds`` or
+    when the session ends; a client then opens a new one, and its first line
+    says whether anything was missed.
+    """
+    return await _stream(
+        request,
+        authorization,
+        max_seconds,
+        lambda who: LiveOut(rig=_rig_now(rigs, who), log=watch.mark()),
+        lambda who: (_rig_version(rigs, who), watch.mark()),
+    )
+
+
+@api.get("/rig/stream", response_model=None)
+async def stream_rig(
+    request: Request,
+    rigs: Rigs,
+    max_seconds: StreamSeconds = 600,
+    authorization: Annotated[str | None, Header()] = None,
+) -> StreamingResponse:
+    """The radio at the signed-in operator's station, live: one JSON line per change.
+
+    Each line is shaped like ``GET /rig``. A line also comes every few seconds
+    when nothing changes. The stream ends after ``max_seconds`` or when the
+    session ends; a client then opens a new one. ``GET /events`` carries the
+    same and the log's changes too.
+    """
+    return await _stream(
+        request,
+        authorization,
+        max_seconds,
+        lambda who: _rig_now(rigs, who),
+        lambda who: _rig_version(rigs, who),
+    )
 
 
 @api.post("/operations", status_code=status.HTTP_201_CREATED)
@@ -5646,7 +5737,8 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     The QRZ logbook sender runs in the background once
     ``app.state.logbook.start()`` is called, the license lists are kept current
     once ``app.state.licenses.start()`` is, and kept QRZ.com profiles are
-    re-checked once ``app.state.profiles.start()`` is.
+    re-checked once ``app.state.profiles.start()`` is. Clients hear of changes
+    to the log once ``app.state.log_watch.start()`` is.
     """
     app = FastAPI(
         title="LabLog Engine",
@@ -5670,6 +5762,7 @@ def create_app(  # noqa: PLR0913 - one stand-in for each outside service
     app.state.logbook = LogbookSync(database, QrzLogbookClient(f"LabLog/{__version__}", qrz_post))
     app.state.on_air = OnAir()
     app.state.rig = RigBoard()
+    app.state.log_watch = LogWatch(database)
     app.state.pairings = PairingDesk()
     app.state.agent_hosts = AgentHosts()
     app.state.profile_reads = ReadDesk()

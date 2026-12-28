@@ -164,6 +164,12 @@ body {
   border-radius: 16px;
 }
 
+/* The logo: the LL monogram, drawn in the page in the theme's own accents. */
+.brand-lockup { display: inline-flex; align-items: center; gap: 10px; flex: none; }
+.logo { display: block; flex: none; width: 28px; height: 28px; }
+.logo-large { width: 64px; height: 64px; margin: 0 0 12px -8px; }
+.logo-from { stop-color: var(--accent); }
+.logo-to { stop-color: var(--accent-2); }
 .brand {
   font-weight: 800;
   font-size: 19px;
