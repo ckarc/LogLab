@@ -1975,6 +1975,34 @@
     mirror.scrollLeft = input.scrollLeft;
   }
 
+  // Any other box a callsign is typed in, made to look and act like the Call
+  // box: capitals as you type, zeros slashed. What it shows is redrawn when
+  // code fills it in too, so it can never show a call it no longer holds.
+  function callBox(input) {
+    const field = document.createElement("span");
+    field.className = "zero-field";
+    const mirror = document.createElement("span");
+    mirror.className = "zero-mirror";
+    mirror.setAttribute("aria-hidden", "true");
+    input.replaceWith(field);
+    field.append(input, mirror);
+    const draw = () => {
+      mirror.replaceChildren(callsign(input.value));
+      mirror.scrollLeft = input.scrollLeft;
+    };
+    const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get() { return own.get.call(this); },
+      set(value) { own.set.call(this, value); draw(); },
+    });
+    entryCapitals(input);
+    for (const type of ["input", "change", "scroll", "keyup", "select", "blur"]) input.addEventListener(type, draw);
+    input.form?.addEventListener("reset", () => setTimeout(draw)); // once the box is emptied
+    draw();
+    return field;
+  }
+
   // Every typed box on New QSO shows capitals as you type, whatever the
   // Caps Lock key says, and what is stored is what is shown (entryFields).
   // The box itself holds capitals, so the dupe check, the section list and
@@ -2457,6 +2485,7 @@
   // the Fields chooser, never QSO by QSO. A field the operator always shows
   // stays on screen when cleared. A field left empty is not saved.
   const WIDE_FIELDS = new Set(["COMMENT", "NOTES", "ADDRESS", "QSLMSG", "NAME", "QTH"]);
+  const CALL_FIELDS = new Set(["CALL", "STATION_CALLSIGN", "OPERATOR", "OWNER_CALLSIGN", "CONTACTED_OP", "EQ_CALL"]);
   function fieldBox(f, { pinned = false } = {}) {
     const box = document.createElement("div");
     box.className = "field";
@@ -2491,6 +2520,7 @@
     });
     head.append(label, adif, remove);
     box.append(head, value);
+    if (CALL_FIELDS.has(f.name.toUpperCase())) callBox(value);
     return box;
   }
 
@@ -2881,6 +2911,7 @@
     for (const type of ["input", "scroll", "keyup", "select"]) {
       callInput.addEventListener(type, () => showCallZeros(callInput));
     }
+    for (const input of document.querySelectorAll("[data-call]")) callBox(input);
     $("#send-now").addEventListener("click", flushJournal);
     window.addEventListener("online", flushJournal);
     setInterval(flushJournal, RETRY_MS);

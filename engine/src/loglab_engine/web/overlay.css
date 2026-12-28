@@ -97,7 +97,7 @@
 .op-choice { margin-bottom: 8px; }
 #op-gota-row { margin-bottom: 8px; }
 .op-dialog form > label, .op-dialog #op-sent > label { margin-bottom: 12px; }
-.op-dialog input[name="station_call"], .op-dialog input[name="gota_call"], #op-sent input { text-transform: uppercase; }
+#op-sent input { text-transform: uppercase; }
 .op-hours { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 10px; }
 .op-hours > label { margin-bottom: 12px; }
 #op-period, #op-when { margin: 0 0 12px; }
