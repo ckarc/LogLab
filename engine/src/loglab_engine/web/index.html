@@ -519,10 +519,12 @@
         <legend>File</legend>
         <label class="inline" id="export-contest-row" hidden><input type="radio" name="format" value="cabrillo"> Cabrillo: the contest entry file</label>
         <label class="inline"><input type="radio" name="format" value="adif" checked> ADIF: for other logging programs</label>
-        <label class="inline"><input type="radio" name="format" value="pdf"> PDF: a report to print or keep</label>
+        <label class="inline"><input type="radio" name="format" value="stats"> PDF: the stats, with the map and how the operators did</label>
+        <label class="inline"><input type="radio" name="format" value="log"> PDF: the log, every QSO</label>
       </fieldset>
       <div id="export-plain">
-        <p class="hint" id="export-pdf-about" hidden>The PDF starts with the totals, charts and a map, then lists every QSO. Deleted QSOs are left out.</p>
+        <p class="hint" id="export-stats-about" hidden>A report to print or share: the totals and charts, a map, and with more than one operator, the leaderboard and awards. The QSOs themselves are in the log PDF.</p>
+        <p class="hint" id="export-log-about" hidden>Every QSO in order, to print or keep on paper. Deleted QSOs are left out.</p>
         <p class="hint" id="export-adif-about">An ADIF file (.adi) holds every field of every QSO, for another logging program or as your own copy. Deleted QSOs are left out.</p>
         <label class="inline" id="export-mine-row" hidden><input type="checkbox" name="mine"> Only the QSOs I made</label>
       </div>
