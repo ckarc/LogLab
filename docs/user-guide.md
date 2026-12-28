@@ -124,8 +124,10 @@ The **New QSO** box is where you type.
    **No radio connected?** Type the frequency, band or mode in the **Call**
    box and press Enter, Space or Tab: `14250` or `14.250`, `40m` or just
    `40`, `CW` or `SSB`. The boxes change, the Call box empties for the next
-   call, and nothing is stored. The frequency stays for the next QSO until you
-   change it or the band. This sets what LabLog logs; it doesn't tune a radio.
+   call, and nothing is stored. The next QSO starts on the same frequency,
+   band and mode as the last one from this computer, even after a reload; a
+   frequency carried over says **last QSO**. This sets what LabLog logs; it
+   doesn't tune a radio.
 4. Press **Enter** or click **Store QSO**. In a contest, **Tab** out of the
    last exchange box (Section in Field Day and Winter Field Day) stores the
    QSO too. **Shift+Tab** goes back without storing.
@@ -149,6 +151,22 @@ clears for the next one.
   until the server is back. You can't edit a QSO until then either.
 - In a contest, a **dupe** shows a warning under the form. It is a warning:
   you can still store the QSO.
+
+### A station you've worked before
+
+In a contest, once you leave the Call box LabLog looks for what that station
+sent before: first in this operation, by any operator, then in the same contest
+in earlier years. A section, state, zone or check can also come from another
+contest. Signal reports and serial numbers are never filled in.
+
+What it finds is **not what you heard**, so it shows in slanted text with a
+dashed outline, and a line under the form says which QSO it is from.
+
+- If it's right, just go on: **Tab** or **Enter** in the box confirms it.
+- If it's wrong, type over it.
+- A QSO isn't stored while a value is still unconfirmed. Enter takes you to
+  the next one. With a mouse or a finger, a second press of **Store QSO**
+  confirms them all.
 
 ### Fixing your last QSO
 

@@ -3,6 +3,7 @@
 
 """Operation overlays (contest templates) and the contest checks they drive (Principle III)."""
 
+from loglab_engine.contests.carried import Carried, carried_exchange
 from loglab_engine.contests.dupes import (
     Check,
     Earlier,
@@ -25,6 +26,7 @@ from loglab_engine.contests.overlay import (
 
 __all__ = [
     "EVERYDAY",
+    "Carried",
     "Check",
     "Earlier",
     "Overlay",
@@ -32,6 +34,7 @@ __all__ = [
     "Problem",
     "Status",
     "Worked",
+    "carried_exchange",
     "check",
     "classify",
     "exchange_problems",
