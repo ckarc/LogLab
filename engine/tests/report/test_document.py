@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 LabLog contributors
 # SPDX-License-Identifier: AGPL-3.0-only
 
-"""The report: every QSO is in it, and it says only what the log says (VII, XX)."""
+"""The two reports: the log has every QSO, and the stats only what the log says (VII, XX)."""
 
 from __future__ import annotations
 
@@ -10,9 +10,16 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from loglab_engine.contests import overlay
-from loglab_engine.contests.stats import Logged, operation_stats
+from loglab_engine.contests.stats import Logged, Stats, operation_stats
 from loglab_engine.reference.locator import grid_place
-from loglab_engine.report import Goal, Goals, ReportQso, Subject, write_report
+from loglab_engine.report import (
+    Goal,
+    Goals,
+    ReportQso,
+    Subject,
+    write_log_report,
+    write_stats_report,
+)
 
 from .reading import pages, text
 
@@ -54,43 +61,47 @@ def _wfd(*, practice: bool = False, goals: Goals | None = None) -> Subject:
     )
 
 
-def _report(subject: Subject, qsos: list[ReportQso]) -> bytes:
-    stats = operation_stats(
+def _stats(subject: Subject, qsos: list[ReportQso]) -> Stats:
+    return operation_stats(
         subject.overlay,
         [Logged(q.fields, q.qso_start, q.operator) for q in qsos],
         starts_at=subject.starts_at,
         ends_at=subject.ends_at,
         now=NOW,
     )
-    return write_report(subject, qsos, stats, NOW)
+
+
+def _report(subject: Subject, qsos: list[ReportQso]) -> bytes:
+    return write_stats_report(subject, qsos, _stats(subject, qsos), NOW)
+
+
+def _log(subject: Subject, qsos: list[ReportQso]) -> bytes:
+    return write_log_report(subject, qsos, _stats(subject, qsos).standings, NOW)
 
 
 def test_every_qso_is_listed_once_across_the_pages() -> None:
     """A long log runs on over as many pages as it needs, and loses nothing."""
     calls = [f"K{n % 10}{chr(65 + n // 26 % 26)}{chr(65 + n % 26)}{n // 676}" for n in range(700)]
-    data = _report(_wfd(), [_qso(c, n * 2) for n, c in enumerate(calls)])
+    data = _log(_wfd(), [_qso(c, n * 2) for n, c in enumerate(calls)])
     shown = pages(data)
-    listed = [piece for page in shown[2:] for piece in page if piece in set(calls)]
+    listed = [piece for page in shown for piece in page if piece in set(calls)]
     assert listed == calls
     assert shown[-1][-1] == f"Page {len(shown)} of {len(shown)}"
     # Every page of the list names its columns.
-    assert all("Call" in page and "Section" in page for page in shown[2:])
+    assert all("Call" in page and "Section" in page for page in shown)
 
 
 def test_a_qso_that_does_not_count_is_listed_and_says_why() -> None:
     """Dupes and the rest stay in the list, marked; the totals leave them out."""
-    data = _report(
-        _wfd(),
-        [
-            _qso("W1EARLY", -30),
-            _qso("W1AW", 1),
-            _qso("W1AW", 5),
-            _qso("K1WARC", 6, BAND="30m"),
-            _qso("K1GOTA", 7, STATION_CALLSIGN="K0GOT"),
-            _qso("PR3TND", 8, APP_LOGLAB_PRETEND="Y"),
-        ],
-    )
-    pieces = text(data)
+    qsos = [
+        _qso("W1EARLY", -30),
+        _qso("W1AW", 1),
+        _qso("W1AW", 5),
+        _qso("K1WARC", 6, BAND="30m"),
+        _qso("K1GOTA", 7, STATION_CALLSIGN="K0GOT"),
+        _qso("PR3TND", 8, APP_LOGLAB_PRETEND="Y"),
+    ]
+    pieces = text(_log(_wfd(), qsos))
 
     def after(call: str) -> str:
         row = pieces[pieces.index(call) :]
@@ -101,7 +112,7 @@ def test_a_qso_that_does_not_count_is_listed_and_says_why() -> None:
     assert after("K1WARC") == "doesn't count"
     assert after("K1GOTA") == "as K0GOT"
     assert after("PR3TND") == "pretend"
-    assert "1 dupe, 1 outside the hours, 1 that don't count" in pieces
+    assert "1 dupe, 1 outside the hours, 1 that don't count" in text(_report(_wfd(), qsos))
 
 
 def test_the_score_and_objectives_are_the_engines() -> None:
@@ -114,9 +125,10 @@ def test_the_score_and_objectives_are_the_engines() -> None:
 
 def test_a_practice_operation_says_so_on_every_page() -> None:
     """Nobody can take a practice report for a record of real contacts (XX)."""
-    data = _report(_wfd(practice=True), [_qso("W1AW", 1)])
-    assert any(piece.startswith("Practice:") for piece in pages(data)[0])
-    assert all("PRACTICE" in page for page in pages(data))
+    for write in (_report, _log):
+        data = write(_wfd(practice=True), [_qso("W1AW", 1)])
+        assert any(piece.startswith("Practice:") for piece in pages(data)[0])
+        assert all("PRACTICE" in page for page in pages(data))
     assert "PRACTICE" not in text(_report(_wfd(), [_qso("W1AW", 1)]))
 
 
@@ -171,5 +183,43 @@ def test_a_log_with_nothing_or_no_times_still_makes_a_report() -> None:
     """There is always a first page."""
     mine = Subject(title="K9KSU's QSOs", call="K9KSU")
     assert "0" in pages(_report(mine, []))[0]
+    assert "No QSOs" in text(_log(mine, []))
     timeless = ReportQso({"CALL": "W1AW"}, None, "K9KSU")
-    assert {"W1AW", "No time logged"} <= set(text(_report(mine, [timeless])))
+    assert {"W1AW", "No time logged"} <= set(text(_log(mine, [timeless])))
+    assert "1" in text(_report(mine, [timeless]))
+
+
+def test_with_two_operators_there_are_three_pages_and_a_competition() -> None:
+    """The station, the operators against each other, then the map."""
+    qsos = [
+        _qso("W1AW", 1, OPERATOR="K9KSU"),
+        _qso("K1ABC", 2, OPERATOR="K9KSU", MODE="SSB"),
+        _qso("N0XYZ", 3, OPERATOR="W0XYZ", ARRL_SECT="KS"),
+    ]
+    station, operators, places = pages(_report(_wfd(), qsos))
+    assert "QSOs per hour" in station
+    assert "When each band was busy" in station
+    assert {"Leaderboard", "The race", "Who was on when", "Top of the pile"} <= set(operators)
+    assert "then W0XYZ, 1 QSO" in operators
+    assert "Sections worked" in places
+
+
+def test_on_your_own_there_are_personal_bests_and_nobody_to_beat() -> None:
+    """One operator gets their own bests with the map."""
+    station, rest = pages(_report(_wfd(), [_qso("W1AW", 1), _qso("K1ABC", 2)]))
+    assert "Operators" not in station
+    assert {"Personal bests", "Sections worked"} <= set(rest)
+    assert "Leaderboard" not in rest
+
+
+def test_a_country_worked_out_from_the_call_is_said_to_be() -> None:
+    """The reports never pass an inference off as something received (XX)."""
+    mine = Subject(title="K9KSU's QSOs", call="K9KSU")
+    told = _qso("JA1ABC", 1, COUNTRY="JAPAN")
+    guessed = _qso("DL1ABC", 2, COUNTRY="GERMANY", APP_LOGLAB_FROM_CALL="COUNTRY DXCC")
+    said = "Slanted gray: LabLog worked it out from the call; nobody sent it."
+    assert said in text(_log(mine, [told, guessed]))
+    assert said not in text(_log(mine, [told]))
+    assert "LabLog worked out the country from the call for 1 QSO." in text(
+        _report(mine, [told, guessed])
+    )

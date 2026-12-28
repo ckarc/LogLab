@@ -503,13 +503,17 @@ class Box:
 
 @dataclass(frozen=True, slots=True)
 class Font:
-    """How text looks. ``slashed`` strikes each zero, as callsigns are written."""
+    """How text looks. ``slashed`` strikes each zero, as callsigns are written.
+
+    ``slanted`` marks what LabLog worked out rather than was told; bold wins over it.
+    """
 
     size: float
     color: str = "#191919"
     bold: bool = False
     align: Literal["left", "right", "center"] = "left"
     slashed: bool = False
+    slanted: bool = False
 
     def width(self, text: str) -> float:
         """How wide ``text`` is, in points."""
@@ -685,7 +689,7 @@ class Page:
             return
         if font.align != "left":
             x -= font.width(text) / (1 if font.align == "right" else 2)
-        name = "F2" if font.bold else "F1"
+        name = "F2" if font.bold else "F3" if font.slanted else "F1"
         shown = _string(data).decode("latin-1")
         self._ops.append(
             f"BT {_rgb(font.color)} rg /{name} {_n(font.size)} Tf {self._at(x, y)} Td {shown} Tj ET"
@@ -750,7 +754,11 @@ class Pdf:
         fonts = " ".join(
             f"/{name} << /Type /Font /Subtype /Type1 /BaseFont /{base}"
             " /Encoding /WinAnsiEncoding >>"
-            for name, base in (("F1", "Helvetica"), ("F2", "Helvetica-Bold"))
+            for name, base in (
+                ("F1", "Helvetica"),
+                ("F2", "Helvetica-Bold"),
+                ("F3", "Helvetica-Oblique"),
+            )
         )
         alphas = " ".join(
             f"/{name} << /Type /ExtGState /ca {a} /CA {a} >>" for a, name in self._alphas.items()

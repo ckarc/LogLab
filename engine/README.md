@@ -196,8 +196,9 @@ own reference is at `/api/docs`.
   `GET /api/v1/exports/adif` writes the whole log, one `operation`, or only
   the operator's own QSOs (`mine=true`), every field as stored.
   `GET /api/v1/exports/pdf` takes the same choices and writes a report
-  (`loglab_engine.report`): totals, charts and a map, then every QSO, with a
-  PDF writer of LabLog's own, so it adds no dependency.
+  (`loglab_engine.report`): `report=stats` for the totals, charts, map and how
+  the operators compare, or `report=log` for every QSO. The PDF writer is
+  LabLog's own, so it adds no dependency.
   `POST /api/v1/operations/{id}/cabrillo` writes a contest's Cabrillo 3.0
   file and lists the QSOs that are incomplete or don't count, which are
   `X-QSO` lines in it; `GET` on the same path says what to ask the entrant.

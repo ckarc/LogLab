@@ -113,11 +113,11 @@ def _step(qsos: int, steps: Sequence[int]) -> int:
     return sum(qsos >= s for s in steps) - 1
 
 
-def _legend(page: Page, box: Box, most: int) -> None:
-    """What the colors mean, right-aligned on the line under a map."""
+def legend(page: Page, box: Box, most: int, none: str = "not worked") -> None:
+    """What the colors mean, right-aligned on the line under ``box``."""
     font = Font(7, QUIET)
     steps = _steps(most)
-    items = [("not worked", BLANK)]
+    items = [(none, BLANK)]
     for at, low in enumerate(steps):
         if low > most:
             break
@@ -133,8 +133,8 @@ def _legend(page: Page, box: Box, most: int) -> None:
         x += font.width(text) + 22
 
 
-def _fill(qsos: int, most: int) -> tuple[str, str]:
-    """An area's color, and the color of the label on it."""
+def shade(qsos: int, most: int) -> tuple[str, str]:
+    """The color for ``qsos`` when the busiest has ``most``, and that of a label on it."""
     if not qsos:
         return BLANK, QUIET
     step = _step(qsos, _steps(most))
@@ -165,7 +165,7 @@ def draw_sections(page: Page, box: Box, worked: Mapping[str, int]) -> None:
     labels: list[tuple[Point, str, Font]] = []
     for shape in shapes:
         qsos = sum(worked.get(name, 0) for name in shape.names)
-        color, ink = _fill(qsos, most)
+        color, ink = shade(qsos, most)
         rings = [[at(p) for p in ring] for ring in shape.rings]
         page.area(rings, color, Pen("#ffffff", 0.6))
         if shape.label is None or not rings:
@@ -183,7 +183,7 @@ def draw_sections(page: Page, box: Box, worked: Mapping[str, int]) -> None:
     for (x, y), text, font in labels:
         page.text(x, y, text, font)
     page.unclip()
-    _legend(page, box, most)
+    legend(page, box, most)
 
 
 @dataclass(frozen=True, slots=True)
@@ -222,7 +222,7 @@ def draw_zones(page: Page, box: Box, kind: ZoneKind, worked: Mapping[int, int]) 
     page.rect(box, SEA)
     # A zone across the date line runs past one edge; its other part is a turn away.
     for shape in shapes:
-        color, _ = _fill(worked.get(int(shape.code), 0), most)
+        color, _ = shade(worked.get(int(shape.code), 0), most)
         for turn in (-360, 0, 360):
             rings = [[globe.at(x + turn, -y) for x, y in ring] for ring in shape.rings]
             if max(p[0] for r in rings for p in r) < box.x or (
@@ -243,7 +243,7 @@ def draw_zones(page: Page, box: Box, kind: ZoneKind, worked: Mapping[int, int]) 
         page.circle((x, y), font.size * 0.85, "#ffffff", alpha=0.85)
         page.text(x, y + font.size * 0.36, shape.code, font)
     page.unclip()
-    _legend(page, box, most)
+    legend(page, box, most)
 
 
 def _great_circle(a: Place, b: Place) -> list[Point]:
@@ -307,7 +307,9 @@ __all__ = [
     "draw_sections",
     "draw_world",
     "draw_zones",
+    "legend",
     "map_kind",
     "sections_height",
+    "shade",
     "world_height",
 ]
