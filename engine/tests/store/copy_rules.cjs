@@ -15,7 +15,7 @@ const { check, choose, stillWanted } = window.LabLogOffline.rules;
 const questions = JSON.parse(fs.readFileSync(0, "utf8"));
 const answers = questions.map((q) => {
   if (q.check) return check(q.check);
-  if (q.merge) return [...stillWanted(new Map([...q.rows, ...q.merge].map((r) => [r.id, r]))).keys()];
+  if (q.merge) return [...stillWanted(new Map([...q.rows, ...q.merge].map((r) => [r.id, r])), q.madeSince).keys()];
   return choose(q.rows, q.choose).map((r) => r.id);
 });
 process.stdout.write(JSON.stringify(answers));

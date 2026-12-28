@@ -268,10 +268,13 @@ class LogCopy:
     """What a client needs to keep its copy of part of the log up to date.
 
     ``count`` is how many QSOs the whole copy should now hold, and ``as_of``
-    the database's clock when it was read, to ask from next time.
+    the database's clock when it was read, to ask from next time. ``made_since``
+    is set when so many QSOs wait to be uploaded that only those made since
+    then are kept for that reason.
     """
 
     as_of: datetime
+    made_since: datetime | None
     count: int
     qsos: tuple[CopiedQso, ...]
 
@@ -1142,7 +1145,7 @@ class LogStore:
             ORDER BY q.entry_seq
             """,
             f"""
-            SELECT count(*), transaction_timestamp()
+            SELECT count(*), transaction_timestamp(), NULL
             FROM log.qso q
             JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
             WHERE NOT q.deleted AND {where}
@@ -1150,13 +1153,19 @@ class LogStore:
             {"operation": str(operation_id), "since": since, "overlap": _COPY_OVERLAP},
         )
 
-    def copy_everyday(self, newest: int, since: datetime | None = None) -> LogCopy:
+    def copy_everyday(
+        self, newest: int, since: datetime | None = None, *, many: int, recent: timedelta
+    ) -> LogCopy:
         """The ``newest`` latest QSOs, and every older one not uploaded anywhere yet.
 
-        Together, whatever they were logged in. With ``since``, every QSO
+        Together, whatever they were logged in. When that comes to more than
+        ``many`` QSOs, those made longer ago than ``recent`` are left out
+        unless they are among the latest: a pile that size is an old log
+        nobody means to upload, not QSOs waiting their turn. With ``since``, every QSO
         changed or sent to QRZ.com after it (see :meth:`copy_operation`),
         whether or not it still belongs: the client leaves out the ones that
-        are ``settled`` and no longer among the latest.
+        are no longer among the latest and are ``settled`` or made before
+        ``made_since``.
         """
         latest = """
             q.entry_seq >= coalesce((SELECT min(n.entry_seq) FROM
@@ -1166,19 +1175,38 @@ class LogStore:
         return self._copy(
             f"""
             WHERE CASE WHEN %(since)s::timestamptz IS NULL
-                       THEN NOT q.deleted AND ({latest} OR NOT {_SETTLED})
+                       THEN NOT q.deleted AND ({latest} OR (NOT {_SETTLED}
+                            AND coalesce(v.qso_start >= %(made_since)s::timestamptz, true)))
                        ELSE greatest(c.changed_at, u.done_at)
                             >= %(since)s::timestamptz - %(overlap)s::interval END
             ORDER BY q.entry_seq
             """,
             f"""
-            SELECT count(*), transaction_timestamp()
-            FROM log.qso q
-            JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
-            LEFT JOIN workspace.qrz_upload u ON u.qso_id = q.id
-            WHERE NOT q.deleted AND ({latest} OR NOT {_SETTLED})
+            WITH wanted AS MATERIALIZED (
+                SELECT v.qso_start, {latest} AS latest
+                FROM log.qso q
+                JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+                LEFT JOIN workspace.qrz_upload u ON u.qso_id = q.id
+                WHERE NOT q.deleted AND ({latest} OR NOT {_SETTLED})
+            ), cut AS (
+                SELECT CASE WHEN count(*) > %(many)s
+                            THEN date_trunc('milliseconds',
+                                            transaction_timestamp() - %(recent)s::interval)
+                       END AS made_since
+                FROM wanted
+            )
+            SELECT (SELECT count(*) FROM wanted w
+                    WHERE w.latest OR coalesce(w.qso_start >= cut.made_since, true)),
+                   transaction_timestamp(), cut.made_since
+            FROM cut
             """,  # noqa: S608 - constant fragments only; values are parameters
-            {"newest": max(newest, 1), "since": since, "overlap": _COPY_OVERLAP},
+            {
+                "newest": max(newest, 1),
+                "since": since,
+                "overlap": _COPY_OVERLAP,
+                "many": many,
+                "recent": recent,
+            },
         )
 
     def _copy(self, which: str, totals: str, values: dict[str, object]) -> LogCopy:
@@ -1186,6 +1214,7 @@ class LogStore:
             # One snapshot, so the count is of the same log as the QSOs.
             self._conn.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY")
             total = self._conn.execute(totals, values).fetchone()
+            assert total is not None  # noqa: S101 - both forms always give a row
             rows = self._conn.execute(
                 f"""
                 SELECT {_VERSION_COLUMNS}, q.entry_seq, {_SETTLED}
@@ -1195,11 +1224,11 @@ class LogStore:
                 LEFT JOIN workspace.qrz_upload u ON u.qso_id = q.id
                 {which}
                 """,  # noqa: S608 - constant fragments only; values are parameters
-                values,
+                {**values, "made_since": total[2]},
             ).fetchall()
-        assert total is not None  # noqa: S101 - an aggregate always gives a row
         return LogCopy(
             as_of=total[1],
+            made_since=total[2],
             count=int(total[0]),
             qsos=tuple(CopiedQso(int(row[-2]), bool(row[-1]), _version(row[:-2])) for row in rows),
         )

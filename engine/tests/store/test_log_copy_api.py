@@ -14,6 +14,7 @@ import itertools
 import json
 import subprocess
 import uuid
+from datetime import UTC, datetime, timedelta
 from importlib.resources import files
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -212,6 +213,31 @@ def test_with_no_operation_a_qso_stays_until_it_is_uploaded(
     assert {q["id"]: q["settled"] for q in changed["qsos"]}[to_qrz["id"]] is True
     [kept] = _in_page([{"rows": before["qsos"], "merge": changed["qsos"]}])
     assert set(kept) == {q["id"] for q in after["qsos"]}
+
+
+def test_a_huge_pile_never_uploaded_is_cut_at_thirty_days(
+    client: TestClient, k9ksu: dict[str, str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Brian: past a point, QSOs nobody uploaded are only kept for 30 days."""
+    today = datetime.now(UTC)
+    old, lately = (
+        _log(client, k9ksu, _everyday(n, QSO_DATE=f"{today - timedelta(days=days):%Y%m%d}"))
+        for n, days in ((0, 40), (1, 20))
+    )
+    latest = {_log(client, k9ksu, _everyday(n, QSO_DATE="20200101"))["id"] for n in range(2, 102)}
+    before = _copy(client, k9ksu)
+    assert (before["count"], before["made_since"]) == (102, None)
+    assert {q["id"] for q in before["qsos"]} == latest | {old["id"], lately["id"]}
+
+    monkeypatch.setattr("loglab_engine.api.app.COPY_MANY", 101)
+    full = _copy(client, k9ksu)
+    assert {q["id"] for q in full["qsos"]} == latest | {lately["id"]}
+    changed = _copy(client, k9ksu, changed_since=before["as_of"])
+    assert changed["count"] == full["count"] == 101
+    [kept] = _in_page(
+        [{"rows": before["qsos"], "merge": changed["qsos"], "madeSince": changed["made_since"]}]
+    )
+    assert set(kept) == latest | {lately["id"]}
 
 
 def test_the_database_vouches_for_each_exact_version(

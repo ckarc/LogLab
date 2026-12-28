@@ -139,7 +139,8 @@ own reference is at `/api/docs`.
 - Each browser keeps a copy of the log for when the Engine is out of reach
   (`web/offline.js`): every operator's QSOs in the operation logged in, or,
   with none, the latest 100 and every older QSO that is not in a QRZ.com
-  logbook or LoTW yet (practice QSOs, which never go there, aside). `GET /api/v1/log-copy` gives it, and after that
+  logbook or LoTW yet (practice QSOs, which never go there, aside; and if over
+  5,000 are waiting, only those made in the last 30 days). `GET /api/v1/log-copy` gives it, and after that
   only what changed. Meanwhile the Log is shown and dupes are checked from
   the copy, together with the QSOs waiting in the journal, and both say so.
   The Engine's log stays the authority (Principle II): the copy is never

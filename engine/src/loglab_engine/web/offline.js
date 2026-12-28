@@ -296,10 +296,12 @@
   }
 
   // With no operation, a QSO that is safe elsewhere (`settled`) stays only
-  // while it is among the latest.
-  function stillWanted(rows) {
+  // while it is among the latest. So does one made before `madeSince`, which
+  // the Engine gives when a huge pile was never uploaded.
+  function stillWanted(rows, madeSince) {
     const latest = new Set([...rows.values()].sort((a, b) => b.entry - a.entry).slice(0, NEWEST).map((q) => q.id));
-    return new Map([...rows].filter(([id, q]) => !q.settled || latest.has(id)));
+    return new Map([...rows].filter(([id, q]) => latest.has(id)
+      || (!q.settled && !(madeSince && q.qso_start && Date.parse(q.qso_start) < Date.parse(madeSince)))));
   }
 
   async function update() {
@@ -320,7 +322,7 @@
         if (q.deleted) rows.delete(q.id);
         else rows.set(q.id, { ...q, copy: key });
       }
-      if (key === EVERYDAY) rows = stillWanted(rows);
+      if (key === EVERYDAY) rows = stillWanted(rows, answer.made_since);
       if (rows.size === answer.count) break; // or something was missed: read it all
     }
     // Whatever this replaces or leaves out goes only once the database is known to have it.

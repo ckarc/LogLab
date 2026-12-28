@@ -202,6 +202,9 @@ MAX_NOTE: Final = 1000
 MAX_LIST: Final = 500
 # How many of the latest QSOs a client keeps when logging outside an operation.
 COPY_NEWEST: Final = 100
+# It also keeps every QSO not uploaded yet; past this many, only those made lately.
+COPY_MANY: Final = 5000
+COPY_RECENT: Final = timedelta(days=30)
 MAX_P12_BASE64: Final = 96 * 1024
 # An ADIF file the web client takes in, in base64: about 30 MB of ADIF, or
 # some 100,000 QSOs. Bigger logs go in with ``lablog-log import``.
@@ -1525,12 +1528,14 @@ class LogCopyOut(BaseModel):
 
     ``count`` is how many QSOs the whole copy holds once these are merged in;
     ``full`` says ``qsos`` is all of them. Ask next time with
-    ``changed_since=as_of``. ``mark`` is ``LiveOut.log`` as this was read.
+    ``changed_since=as_of``. When ``made_since`` is set, a QSO made before it
+    is kept only while it is among the latest 100. ``mark`` is ``LiveOut.log`` as this was read.
     """
 
     operation: uuid.UUID | None
     full: bool
     as_of: datetime
+    made_since: datetime | None
     count: int
     mark: str
     qsos: list[CopiedQsoOut]
@@ -2333,22 +2338,25 @@ def get_log_copy(
 
     With ``operation``, every QSO in it, by every operator. With none, the
     latest 100 in the whole log, and every older one that is not in a QRZ.com
-    logbook or LoTW yet. With ``changed_since``, only those changed after it,
+    logbook or LoTW yet; if that is over 5,000, only the older ones made in
+    the last 30 days. With ``changed_since``, only those changed after it,
     deleted ones included; with no operation, the client then leaves out the
-    ``settled`` ones that are no longer among the latest 100. The Engine's log
+    ones no longer among the latest 100 that are ``settled`` or were made
+    before ``made_since``. The Engine's log
     stays the authority (Principle II): the copy only stands in for it.
     """
     _require(conn, who, Permission.VIEW)
     mark = watch.mark()  # before the log is read
     store = LogStore(conn)
     if operation is None:
-        copy = store.copy_everyday(COPY_NEWEST, changed_since)
+        copy = store.copy_everyday(COPY_NEWEST, changed_since, many=COPY_MANY, recent=COPY_RECENT)
     else:
         copy = store.copy_operation(operation, changed_since)
     return LogCopyOut(
         operation=operation,
         full=changed_since is None,
         as_of=copy.as_of,
+        made_since=copy.made_since,
         count=copy.count,
         mark=mark,
         qsos=[
