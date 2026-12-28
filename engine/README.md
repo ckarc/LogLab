@@ -332,7 +332,7 @@ own reference is at `/api/docs`.
   (`authority.pem`, readable only by its user), and signs its own
   certificates for whichever of its addresses a browser used (Principle V).
   Each computer is told once to trust it: **Menu > Connections > Secure
-  address for this computer** has the certificate and the steps
+  address** has the certificate and the steps
   (`GET /api/v1/secure-address` and `/secure-address/certificate`, no sign-in
   needed). From then on the page at `http://` goes to `https://` by itself,
   unless QSOs are still waiting in that page's journal. The authority is
@@ -340,6 +340,9 @@ own reference is at `/api/docs`.
   names, so it can never vouch for a site on the internet. Keep the folder: a
   new authority means setting up every computer again. If it can't be read,
   the Engine says so and serves `http://` only.
+- `--https-url URL` (or `$LABLOG_HTTPS_URL`) is for an Engine behind a proxy
+  that already has a trusted `https://` address, as in FieldLab: the same menu
+  item then just opens LabLog there, with no certificate to install.
 
 Migrations are numbered SQL files in `src/loglab_engine/store/migrations`.
 Each runs in its own transaction and is recorded with its SHA-256; if an

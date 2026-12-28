@@ -16,12 +16,12 @@ docker compose -f /opt/lablog/deploy/kiosk/compose.yaml exec engine lablog-opera
 
 - The Engine answers on port 8073 on every address; PostgreSQL only on
   127.0.0.1. Both start again when the box boots.
-- `https://10.73.10.10:8073` works too, on the same port, so there is nothing
-  to open in a firewall. Each PC or tablet is set up for it once, in LabLog
-  under Menu > Connections > Secure address for this computer; LabLog then
-  opens and reloads there even while this box is down. The certificate they
-  trust is in the Docker volume `lablog_state`: keep it, or every PC needs
-  setting up again.
+- People open it at `https://log.fieldlab.w0cy.com`, which the kiosk's own
+  proxy serves (`services/proxy` in github.com/ckarc/fieldlab-kiosk) and
+  passes to port 8073. Every PC, tablet and phone trusts it already, with
+  nothing to install. From there LabLog opens and reloads even while this box
+  is down. The certificate lasts about 45 days without internet; if it ever
+  runs out, `http://10.73.10.10:8073` still works.
 - The database password is made on the first run and kept in
   `deploy/kiosk/.env`, readable only by the kiosk's user. The log lives in
   the Docker volume `lablog_db`.

@@ -43,11 +43,11 @@ To leave, open **Menu** and click **Sign out** at the bottom.
 
 ### On the FieldLab network
 
-In FieldLab, set each computer or tablet up once under **Menu > Connections >
-Secure address for this computer**: download LabLog's certificate and follow
-the steps shown. After that LabLog moves to its `https://` address by itself
-(you sign in there once more), and the page can be opened or reloaded even
-while the server is down. Bookmark that address.
+In FieldLab, open LabLog at **https://log.fieldlab.w0cy.com** on every
+computer, tablet and phone, and bookmark it. It works with no internet, and
+once a browser has opened it, the page can be opened or reloaded even while
+the server is down. An address starting with `http://10.73.10.10` works too,
+but not while the server is down.
 
 ## The page
 

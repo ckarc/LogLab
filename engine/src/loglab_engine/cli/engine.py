@@ -11,7 +11,8 @@ internet (unless given ``--no-license-refresh``).
 
 ``--https-dir FOLDER`` (or ``$LABLOG_HTTPS_DIR``) makes it answer at
 ``https://`` too, at the same address and port, with certificates it makes
-itself and keeps in that folder.
+itself and keeps in that folder. Where a proxy in front of it already has an
+``https://`` address, ``--https-url`` (or ``$LABLOG_HTTPS_URL``) says which.
 
 ``lablog-engine uplink`` says which internet link FieldLab's gateway is
 using, from the kiosk's word on its MQTT bus, and exits 0 only on the shop
@@ -32,6 +33,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import re
 import sys
 import time
 from datetime import UTC, datetime
@@ -80,6 +82,14 @@ def _broker(text: str) -> tuple[str, int]:
     return host, number
 
 
+def _https_url(text: str) -> str:
+    """``https://NAME`` or ``https://NAME:PORT``, with nothing after it."""
+    url = text.strip().rstrip("/")
+    if not re.fullmatch(r"https://[A-Za-z0-9.-]+(:[0-9]{1,5})?", url):
+        raise argparse.ArgumentTypeError(f"not https://NAME or https://NAME:PORT: {text}")
+    return url.lower()
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="lablog-engine",
@@ -120,6 +130,14 @@ def _parser() -> argparse.ArgumentParser:
         metavar="FOLDER",
         help="answer at https:// too, on the same port, keeping the certificate computers"
         " trust in FOLDER (default: $LABLOG_HTTPS_DIR, else http:// only)",
+    )
+    serve.add_argument(
+        "--https-url",
+        type=_https_url,
+        default=setting("HTTPS_URL"),  # argparse checks it with _https_url
+        metavar="URL",
+        help="the https:// address a proxy in front of the Engine answers at, which the page"
+        " then points to (default: $LABLOG_HTTPS_URL, else none)",
     )
     uplink = commands.add_parser(
         "uplink", help="which internet link FieldLab's gateway uses; exit 0 only on the shop link"
@@ -314,13 +332,19 @@ def main(
         out.write(f"and https://{args.host}:{args.port}/, trusted by: {secure.fingerprint}\n")
     out.flush()
     if args.mqtt is None:
-        app = create_app(database, secure=secure)
+        app = create_app(database, secure=secure, secure_url=args.https_url)
     else:
         # In FieldLab, the bus gives the GPS fix and the gateway's word on which link is in use.
         bus = FieldLabBus.at(*args.mqtt)
         bus.start()
         network = partial(gateway_or_address, bus.facts)
-        app = create_app(database, profile_network=network, fieldlab=bus, secure=secure)
+        app = create_app(
+            database,
+            profile_network=network,
+            fieldlab=bus,
+            secure=secure,
+            secure_url=args.https_url,
+        )
     app.state.log_watch.start()  # tells every screen when anyone changes the log
     app.state.logbook.start()  # sends QSOs to QRZ logbooks, when operators set that up
     app.state.profiles.start()  # re-checks kept QRZ.com profiles, off Starlink
