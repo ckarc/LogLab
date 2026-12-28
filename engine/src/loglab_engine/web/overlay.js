@@ -52,13 +52,53 @@
     $("#op-error").textContent = "";
     const chosen = LabLog.layout().operation;
     operation = chosen ? byId(operations, chosen.id) : null;
+    const next = (operation && byId(overlays, operation.overlay)) || everyday();
+    const from = arrangedFor(chosen) || next.id;
     if (chosen && !operation) {
-      // Ended or gone: back to everyday logging, and say so in the menu.
+      // Ended or gone: back to everyday logging, and say so in the menu. The
+      // page goes back to its everyday arrangement too, and the operation's is
+      // kept for the next one in the same overlay.
       $("#op-error").textContent = "The operation you were logging in has ended. You are logging under your own call.";
-      LabLog.useLayout({ operation: null });
+      LabLog.useLayout({ operation: null, ...rearranged(from, next) });
+    } else if (from !== next.id) {
+      LabLog.useLayout(rearranged(from, next)); // its operation was given another overlay since
     }
-    overlay = (operation && byId(overlays, operation.overlay)) || everyday();
+    overlay = next;
     show();
+  }
+
+  // The overlay the page is arranged for. A layout saved before it was noted
+  // there is arranged for the operation it was saved in; null when that
+  // operation is gone, so nobody can say.
+  function arrangedFor(chosen) {
+    const noted = LabLog.layout().overlay;
+    if (noted) return noted;
+    return chosen ? byId(everyOperation, chosen.id)?.overlay || null : EVERYDAY;
+  }
+
+  // Moving to another overlay keeps how the page was arranged in this one,
+  // and brings back how the operator last had it in the other. In one they
+  // have not used yet the page stays as it is, their most recent arrangement,
+  // with that overlay's own Log columns, so its exchange shows. An overlay's
+  // starting layout is for an operator who has never arranged the page.
+  function rearranged(from, next) {
+    const change = { overlay: next.id };
+    if (next.id === from) return change;
+    const now = LabLog.layout();
+    const kept = { ...now.by_overlay };
+    if (!now.starting) kept[from] = { modules: now.modules, tables: now.tables };
+    const back = kept[next.id];
+    delete kept[next.id];
+    change.by_overlay = kept;
+    if (back) {
+      Object.assign(change, { modules: back.modules, tables: { ...now.tables, ...back.tables }, starting: false });
+    } else if (now.starting) {
+      const start = next.layout ? arrangement(next) : { modules: [], tables: {} }; // none: the page's own
+      Object.assign(change, start, { starting: true });
+    } else if (next.layout) {
+      change.tables = { ...now.tables, ...arrangement(next).tables };
+    }
+    return change;
   }
 
   // -- The page in this overlay ---------------------------------------------
@@ -381,24 +421,12 @@
   // Zeros in callsigns are written slashed, as everywhere else on the page.
   const callText = (text) => text.replaceAll("0", "Ø");
 
-  // Moving to another overlay keeps how the page was arranged in this one,
-  // and brings back how it was arranged in the other (or its starting layout).
   function useOperation(next, gota) {
-    const now = LabLog.layout();
-    const from = overlay ? overlay.id : EVERYDAY;
     const nextOverlay = (next && byId(overlays, next.overlay)) || everyday();
-    const change = { operation: next ? { id: next.id, gota: Boolean(gota && next.gota_call) } : null };
-    if (nextOverlay.id !== from) {
-      const kept = { ...now.by_overlay, [from]: { modules: now.modules, tables: now.tables } };
-      const back = kept[nextOverlay.id] || (nextOverlay.layout ? arrangement(nextOverlay) : null);
-      delete kept[nextOverlay.id];
-      change.by_overlay = kept;
-      if (back) {
-        change.modules = back.modules;
-        change.tables = { ...now.tables, ...back.tables };
-      }
-    }
-    LabLog.useLayout(change);
+    LabLog.useLayout({
+      operation: next ? { id: next.id, gota: Boolean(gota && next.gota_call) } : null,
+      ...rearranged(overlay ? overlay.id : EVERYDAY, nextOverlay),
+    });
     operation = next;
     overlay = nextOverlay;
     show();

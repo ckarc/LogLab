@@ -1199,6 +1199,10 @@ class OverlayArrangement(_Strict):
     tables: dict[TableId, TableLayout] = Field(default_factory=dict)
 
 
+# How many overlays an operator's arrangements are kept for: all of LabLog's own
+# and a club's. The database's limit on a layout's size leaves room for them.
+MAX_ARRANGEMENTS: Final = 32
+
 # The most QSOs the Log may show before its bar; past that, lock it open.
 MAX_LOG_ROWS = 100
 
@@ -1217,7 +1221,10 @@ class Layout(_Strict):
     ``detail`` is ``None`` until the operator chooses, and the page's default is used.
     ``theme`` is light, dark, or ``auto`` to follow the computer's setting.
     ``operation`` is the operation the operator logs in, or ``None`` for
-    everyday logging under their own call. ``by_overlay`` keeps how they
+    everyday logging under their own call. ``overlay`` is the overlay
+    ``modules`` and ``tables`` are arranged for (``None`` in layouts saved
+    before it was noted), and ``starting`` is whether they are still a
+    starting layout the operator never arranged. ``by_overlay`` keeps how they
     arranged the page in each other overlay, to bring back when they return.
     ``world_qsos`` is how many of the latest QSOs the world map draws.
     ``map_tabs`` is the Map box's tab the operator picked in each overlay,
@@ -1246,9 +1253,11 @@ class Layout(_Strict):
     detail: DetailLayout | None = None
     theme: Literal["auto", "light", "dark"] = "auto"
     operation: OperationRef | None = None
-    by_overlay: Annotated[dict[OverlayId, OverlayArrangement], Field(max_length=8)] = Field(
-        default_factory=dict
-    )
+    overlay: OverlayId | None = None
+    starting: bool = False
+    by_overlay: Annotated[
+        dict[OverlayId, OverlayArrangement], Field(max_length=MAX_ARRANGEMENTS)
+    ] = Field(default_factory=dict)
     world_qsos: Annotated[int, Field(ge=1, le=MAX_PATHS)] = 50
     map_tabs: Annotated[dict[OverlayId, MapTab], Field(max_length=MAX_MAP_TABS)] = Field(
         default_factory=dict
