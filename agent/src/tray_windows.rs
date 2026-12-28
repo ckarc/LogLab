@@ -295,15 +295,23 @@ struct Face {
     separators: Vec<nwg::MenuSeparator>,
 }
 
-/// Writes each light's icon where Windows can load it.
+/// Writes each light's icon where Windows can load it: `LabLog`'s logo with
+/// the light in its corner for the Agent, the light alone for `RadioAgent`,
+/// which stands apart from `LabLog`.
 fn light_files() -> Result<Vec<(Light, PathBuf)>, String> {
-    let folder = std::env::temp_dir().join(crate::product::current().icon_folder);
+    let product = crate::product::current();
+    let draw = if product.standalone {
+        tray::icon_file
+    } else {
+        tray::logo_icon_file
+    };
+    let folder = std::env::temp_dir().join(product.icon_folder);
     std::fs::create_dir_all(&folder).map_err(|error| format!("{}: {error}", folder.display()))?;
     Light::ALL
         .iter()
         .map(|&light| {
             let path = folder.join(format!("{}.ico", light.name()));
-            std::fs::write(&path, tray::icon_file(light.colour()))
+            std::fs::write(&path, draw(light.colour()))
                 .map(|()| (light, path.clone()))
                 .map_err(|error| format!("{}: {error}", path.display()))
         })

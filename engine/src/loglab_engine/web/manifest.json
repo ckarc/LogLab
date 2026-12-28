@@ -1,0 +1,13 @@
+{
+  "name": "LabLog",
+  "short_name": "LabLog",
+  "start_url": "/",
+  "display": "browser",
+  "background_color": "#e9efff",
+  "theme_color": "#3b6cff",
+  "icons": [
+    { "src": "/static/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
+    { "src": "/static/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
+    { "src": "/static/icons/icon-maskable-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" }
+  ]
+}

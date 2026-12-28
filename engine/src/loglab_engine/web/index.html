@@ -6,6 +6,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>LabLog</title>
+  <link rel="icon" href="/static/icons/favicon.svg" type="image/svg+xml">
+  <link rel="apple-touch-icon" href="/static/icons/apple-touch-icon.png">
+  <!-- With credentials: the beta server's sign-in page stands in front of every file. -->
+  <link rel="manifest" href="/static/manifest.json" crossorigin="use-credentials">
   <link rel="stylesheet" href="/static/app.css">
   <link rel="stylesheet" href="/static/lookup.css">
   <link rel="stylesheet" href="/static/maps.css">
@@ -54,7 +58,16 @@
 </head>
 <body>
   <header class="bar">
-    <span class="brand">LabLog</span>
+    <span class="brand-lockup">
+      <svg class="logo" viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="logo-bar" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="60" y2="60"><stop class="logo-from" offset="0"/><stop class="logo-to" offset="1"/></linearGradient></defs>
+        <g fill="none" stroke="url(#logo-bar)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 13 V49 H31"/><path d="M29 27 V39 H49"/>
+          <path d="M38 21 a6 6 0 0 1 6 6" stroke-width="4.5"/><path d="M38 13 a14 14 0 0 1 14 14" stroke-width="4.5" stroke-opacity="0.6"/>
+        </g>
+      </svg>
+      <span class="brand">LabLog</span>
+    </span>
     <span id="bar-op" class="bar-op" hidden>
       <span id="overlay-name" class="overlay-name"></span><span id="op-countdown" class="op-countdown" hidden></span>
       <button id="op-change" class="link op-change" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="op-picker">Change</button>
@@ -68,6 +81,13 @@
 
   <main>
     <section id="sign-in" class="card narrow" hidden>
+      <svg class="logo logo-large" viewBox="0 0 64 64" aria-hidden="true">
+        <defs><linearGradient id="logo-sign-in" gradientUnits="userSpaceOnUse" x1="4" y1="4" x2="60" y2="60"><stop class="logo-from" offset="0"/><stop class="logo-to" offset="1"/></linearGradient></defs>
+        <g fill="none" stroke="url(#logo-sign-in)" stroke-width="7" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M15 13 V49 H31"/><path d="M29 27 V39 H49"/>
+          <path d="M38 21 a6 6 0 0 1 6 6" stroke-width="4.5"/><path d="M38 13 a14 14 0 0 1 14 14" stroke-width="4.5" stroke-opacity="0.6"/>
+        </g>
+      </svg>
       <h1>Sign in</h1>
       <form id="sign-in-form" autocomplete="off">
         <label>Callsign <input name="callsign" required maxlength="20" autocapitalize="characters" spellcheck="false"></label>
