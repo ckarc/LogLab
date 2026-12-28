@@ -292,6 +292,7 @@ def main(
         bus.start()
         network = partial(gateway_or_address, bus.facts)
         app = create_app(database, profile_network=network, fieldlab=bus)
+    app.state.log_watch.start()  # tells every screen when anyone changes the log
     app.state.logbook.start()  # sends QSOs to QRZ logbooks, when operators set that up
     app.state.profiles.start()  # re-checks kept QRZ.com profiles, off Starlink
     if not args.no_license_refresh:

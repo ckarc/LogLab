@@ -888,8 +888,15 @@
 
   document.addEventListener("loglab:layout-loaded", load);
   document.addEventListener("loglab:overlays-changed", load); // the overlay editor saved one
-  document.addEventListener("loglab:log-loaded", showTally);
+  document.addEventListener("loglab:log-loaded", () => {
+    showTally();
+    // Another station may just have worked the call typed here. Not while
+    // this QSO is being stored: it would be called a dupe of itself.
+    if (!$("#entry button[type=submit]").disabled) check();
+  });
   document.addEventListener("loglab:entry-reset", () => {
+    clearTimeout(checkTimer);
+    asked += 1; // an answer still on its way is about the QSO that has gone
     timeTyped = false;
     for (const { input } of drawn) input.value = "";
     clearNote();
