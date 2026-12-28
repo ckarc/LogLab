@@ -1023,6 +1023,38 @@ class LogStore:
         ).fetchall()
         return tuple(_version(row) for row in rows)
 
+    def contests_with(
+        self, call: str, *, operation: uuid.UUID | None = None, limit: int = 200
+    ) -> tuple[QsoVersion, ...]:
+        """Current contest QSOs with ``call``, by anyone at this station, newest first.
+
+        These are where a station's earlier exchanges are found. QSOs in a
+        practice operation, and pretend ones, are left out unless they are in
+        ``operation`` itself, so made-up exchanges never reach a real contest.
+        """
+        rows = self._conn.execute(
+            f"""
+            SELECT {_VERSION_COLUMNS}
+            FROM log.qso q
+            JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            {_VERSION_JOINS}
+            WHERE NOT q.deleted
+              AND v.call = upper(btrim(%(call)s))
+              AND nullif(btrim(log.field_value(v.fields, 'CONTEST_ID')), '') IS NOT NULL
+              AND (coalesce(btrim(log.field_value(v.fields, 'APP_LOGLAB_OPERATION'))
+                            = %(operation)s::text, false)
+                   OR NOT workspace.is_practice(v.fields))
+            ORDER BY v.qso_start DESC NULLS LAST, q.entry_seq DESC
+            LIMIT %(limit)s
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {
+                "call": call,
+                "operation": None if operation is None else str(operation),
+                "limit": max(limit, 0),
+            },
+        ).fetchall()
+        return tuple(_version(row) for row in rows)
+
     def program_qsos(
         self,
         *,

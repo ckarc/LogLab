@@ -1,0 +1,11 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* A value from an earlier QSO, not yet heard in this one (carried.js): it
+   must never look like something the operator copied. */
+#entry input.unheard { font-style: italic; color: var(--muted); border: 1px dashed var(--accent); }
+.carried-note { margin: 10px 0 0; font-size: 14px; color: var(--muted); }
+.carried-note.warn { color: var(--text); font-weight: 600; }
+.from-last { position: absolute; top: 1px; right: 2px; font-size: 11px; font-style: italic; color: var(--muted); }
+/* The radio's own word wins. */
+.from-last:has(+ #freq-from-radio:not([hidden])) { display: none; }
