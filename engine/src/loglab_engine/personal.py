@@ -10,9 +10,10 @@ countries they have worked. The Engine works them out from the local log
 (Principles I and V).
 
 States and countries are counted from the QSO's own ``STATE``, ``DXCC`` and
-``COUNTRY`` fields, as logged. Nothing is guessed from the call: a QSO that
-names no country is counted as such, never placed by its prefix, so the box
-never presents a guess as something logged.
+``COUNTRY`` fields. LabLog may have worked those out from the call when the QSO
+was logged; each country says how many of its QSOs that is, so the box never
+presents an inference as something logged (Principle XX). A QSO that names no
+country is counted as such.
 """
 
 from __future__ import annotations
@@ -23,6 +24,7 @@ from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Final
 
 from loglab_engine.lotw.tables import US_DXCC, tables
+from loglab_engine.reference.country import title
 
 if TYPE_CHECKING:
     from collections.abc import Iterable
@@ -54,6 +56,9 @@ class BandMode:
 class Country:
     """A country the operator has worked, as the log names it.
 
+    ``worked_out`` of its ``qsos`` name it only because LabLog worked it out
+    from the call.
+
     ``dxcc`` is its DXCC entity number when the log gives one or names an
     entity on the DXCC list; otherwise ``None``, and ``name`` is the name as
     logged.
@@ -62,6 +67,7 @@ class Country:
     name: str
     dxcc: int | None
     qsos: int
+    worked_out: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -89,25 +95,19 @@ class PersonalStats:
     no_country: int
 
 
-def _title(name: str) -> str:
-    small = {"Of", "And", "The", "De", "Du", "Da"}
-    words = name.title().split(" ")
-    return " ".join(w.lower() if i and w in small else w for i, w in enumerate(words))
-
-
 def _country(dxcc: str, country: str) -> tuple[str, int | None] | None:
     """The country a QSO's ``DXCC`` and ``COUNTRY`` fields name, if any."""
     entities = tables().dxcc
     if dxcc.isdigit() and int(dxcc) in entities and int(dxcc) != 0:
-        return _title(entities[int(dxcc)]), int(dxcc)
+        return title(entities[int(dxcc)]), int(dxcc)
     if not country:
         return None
     number = COUNTRY_ALIASES.get(country)
     if number is None:
         number = next((n for n, name in entities.items() if name == country and n != 0), None)
     if number is not None:
-        return _title(entities[number]), number
-    return _title(country), None
+        return title(entities[number]), number
+    return title(country), None
 
 
 def personal_stats(qsos: Iterable[Worked], *, now: datetime) -> PersonalStats:
@@ -123,6 +123,7 @@ def personal_stats(qsos: Iterable[Worked], *, now: datetime) -> PersonalStats:
     by_band_mode: Counter[tuple[str, str]] = Counter()
     states: set[str] = set()
     countries: Counter[tuple[str, int | None]] = Counter()
+    worked_out: Counter[tuple[str, int | None]] = Counter()
     for q in qsos:
         total += 1
         if q.qso_start is not None:
@@ -137,6 +138,7 @@ def personal_stats(qsos: Iterable[Worked], *, now: datetime) -> PersonalStats:
             no_country += 1
         else:
             countries[place] += 1
+            worked_out[place] += "DXCC" in q.from_call.split()
         if q.state in states_all and (place is None or (place[1] or 0) in US_DXCC):
             states.add(q.state)
     return PersonalStats(
@@ -151,7 +153,7 @@ def personal_stats(qsos: Iterable[Worked], *, now: datetime) -> PersonalStats:
         states_needed=tuple(sorted(states_all - states)),
         states_total=len(states_all),
         countries=tuple(
-            Country(name, number, n)
+            Country(name, number, n, worked_out[(name, number)])
             for (name, number), n in sorted(countries.items(), key=lambda c: (-c[1], c[0][0]))
         ),
         no_country=no_country,

@@ -31,7 +31,15 @@ import re
 import time
 import uuid
 from collections import Counter
-from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Iterator, Mapping
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Collection,
+    Iterable,
+    Iterator,
+    Mapping,
+)
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from importlib.resources import files
@@ -154,6 +162,15 @@ from loglab_engine.reference import (
 )
 from loglab_engine.reference import SOURCE as SECTIONS_SOURCE
 from loglab_engine.reference import Place as MapPlace
+from loglab_engine.reference.country import (
+    Basis,
+    CallPlace,
+    add_place,
+    country_file,
+    home_call,
+    place_of,
+)
+from loglab_engine.reference.from_call import FROM_CALL_FIELD, PLACE_FIELDS, settle_edit
 from loglab_engine.reference.licenses import FCC_CREDIT, ISED_CREDIT
 from loglab_engine.reference.parks import PARKS_CREDIT, Park
 from loglab_engine.reference.refresh import Downloads, HttpDownloads, Refresher
@@ -816,6 +833,9 @@ class BandModeCountOut(BaseModel):
 class CountryOut(BaseModel):
     """A country the operator has worked, as their log names it.
 
+    ``worked_out`` of its ``qsos`` name it only because LabLog worked it out
+    from the call.
+
     ``dxcc`` is the DXCC entity number, ``null`` when the log names a country
     that is not on the DXCC list.
     """
@@ -823,6 +843,7 @@ class CountryOut(BaseModel):
     name: str
     dxcc: int | None
     qsos: int
+    worked_out: int
 
 
 class PersonalStatsOut(BaseModel):
@@ -830,8 +851,8 @@ class PersonalStatsOut(BaseModel):
 
     ``today``, ``week`` (from Monday) and ``year`` start at UTC midnight.
     States and countries are counted from each QSO's ``STATE``, ``DXCC`` and
-    ``COUNTRY`` as logged, never guessed from the call; ``no_country`` QSOs
-    name no country.
+    ``COUNTRY``; each country says how many of its QSOs had it worked out from
+    the call. ``no_country`` QSOs name no country.
     """
 
     operator: str
@@ -1355,6 +1376,39 @@ class LookupOut(BaseModel):
     license_expires: date | None
 
 
+class CallPlaceOut(BaseModel):
+    """The country and zones a call is worked out to be in: never something it sent.
+
+    ``dxcc`` is ``null`` when the call doesn't say (an unknown prefix, or
+    ``/MM``), and a zone is when the call could be in more than one. ``basis``
+    says what it rests on: the call's ``prefix`` and number, the Country Files'
+    entry for this very call (``listed``), the ``state`` asked with, or the
+    state on the ``license``. ``source`` and ``released`` are the Country Files used.
+    """
+
+    call: str
+    dxcc: int | None
+    country: str | None
+    continent: str | None
+    cq_zone: int | None
+    itu_zone: int | None
+    basis: Basis | None
+    source: str
+    released: date
+
+
+class CallPlaceQuery(_Strict):
+    """Which call to place, and the state or province the QSO gives, if any."""
+
+    model_config = ConfigDict(extra="forbid", strict=False, frozen=True)
+
+    call: Annotated[
+        str,
+        StringConstraints(min_length=1, max_length=20, pattern=r"^[A-Za-z0-9]+(/[A-Za-z0-9]+)*$"),
+    ]
+    state: Annotated[str, StringConstraints(max_length=32)] | None = None
+
+
 class BioOut(BaseModel):
     """A call's QRZ.com biography as plain text, or why there is none.
 
@@ -1638,10 +1692,14 @@ class SectionsOut(BaseModel):
 
 
 class ZoneOut(BaseModel):
-    """One CQ or ITU zone, and how many QSOs in the log are with it."""
+    """One CQ or ITU zone, and how many QSOs in the log are with it.
+
+    ``worked_out`` of them have it only because LabLog worked it out from the call.
+    """
 
     zone: int
     qsos: int
+    worked_out: int
 
 
 class ZonesOut(BaseModel):
@@ -2564,11 +2622,15 @@ def list_zones(
     ``operation``, only the QSOs logged in that operation do.
     """
     _require(conn, who, Permission.VIEW)
-    tally = tally_zones(kind, LogStore(conn).field_counts(ZONE_FIELDS[kind], operation))
+    names = (ZONE_FIELDS[kind], FROM_CALL_FIELD)
+    tally = tally_zones(kind, LogStore(conn).fields_counts(names, operation))
     return ZonesOut(
         kind=kind,
         field=ZONE_FIELDS[kind],
-        zones=[ZoneOut(zone=z, qsos=tally.worked.get(z, 0)) for z in range(1, ZONES[kind] + 1)],
+        zones=[
+            ZoneOut(zone=z, qsos=tally.worked.get(z, 0), worked_out=tally.worked_out.get(z, 0))
+            for z in range(1, ZONES[kind] + 1)
+        ],
         worked=len(tally.worked),
         unrecognized=[ValueCount(value=v, qsos=n) for v, n in sorted(tally.unrecognized.items())],
         without_zone=tally.without_zone,
@@ -2775,6 +2837,32 @@ def _station(
     call = op.gota_call if ref.gota and op.gota_call else op.station_call
     station = Station(station_call=call, operator=who.operator, sent=op.sent, operation=str(op.id))
     return found, station, op
+
+
+def _where(conn: Conn, call: str, state: str | None) -> CallPlace | None:
+    """Where ``call`` is, by the Country Files and the license lists kept here."""
+    if place_of(call) is None:
+        return None  # not a call, or in no country
+    held = LicenseStore(conn).find(home_call(call))
+    return place_of(call, state=state, license_state=None if held is None else held.state)
+
+
+def _with_place(conn: Conn, record: Record, received: Collection[str] = ()) -> Record:
+    """``record`` with the country and zones worked out from its call, marked as such.
+
+    ``received`` are the fields the contest's exchange receives: they hold
+    what was heard, or nothing (Principle XX).
+    """
+    fields = _fields_of(record)
+    place = _where(conn, fields.get("CALL", ""), fields.get("STATE"))
+    return add_place(record, place, received=received)
+
+
+def _received(found: Overlay) -> frozenset[str]:
+    """The ADIF fields that hold what ``found``'s exchange receives."""
+    parts = found.exchange.received if found.exchange is not None else ()
+    kinds = (part.either or (part,) for part in parts)
+    return frozenset(kind.field for each in kinds for kind in each if kind.field is not None)
 
 
 def _off_limits(op: Operation, found: Overlay, fields: Mapping[str, str]) -> str | None:
@@ -3198,7 +3286,10 @@ def personal_stats_out(who: Signed, conn: Conn) -> PersonalStatsOut:
         states=list(stats.states),
         states_needed=list(stats.states_needed),
         states_total=stats.states_total,
-        countries=[CountryOut(name=c.name, dxcc=c.dxcc, qsos=c.qsos) for c in stats.countries],
+        countries=[
+            CountryOut(name=c.name, dxcc=c.dxcc, qsos=c.qsos, worked_out=c.worked_out)
+            for c in stats.countries
+        ],
         no_country=stats.no_country,
     )
 
@@ -3980,11 +4071,14 @@ def agent_log_qso(
         )
     record = parsed.document.records[0]
     ref = _chosen_operation(conn, who)
+    received: frozenset[str] = frozenset()
     if ref is not None:
         made = _made({f.name.upper(): f.value for f in reversed(record.fields)})
         found, station_fields, op = _station(conn, who, ref, made)
         _require_limits(op, found, record)
         record = stamp(record, found, station_fields)
+        received = _received(found)
+    record = _with_place(conn, record, received)
     store = LogStore(conn)
     match = store.already_logged([record])[0]
     if match is not None and match.qso_id != body.id:
@@ -4587,11 +4681,16 @@ def create_qso(
 
     Sending a QSO again with the same ID and fields returns it as it stands
     (200, ``created`` false) instead of logging it twice.
+
+    The country (``COUNTRY``, ``DXCC``) and zones (``CQZ``, ``ITUZ``) it doesn't
+    give are worked out from its call and named in ``APP_LOGLAB_FROM_CALL``,
+    except those the contest's exchange receives.
     """
     _require(conn, who, Permission.LOG)
     store = LogStore(conn)
     record = _record(body.fields)
     held: tuple[uuid.UUID, Reservation] | None = None
+    received: frozenset[str] = frozenset()
     if body.operation is not None:
         made = _made({f.name.upper(): f.value for f in reversed(record.fields)})
         found, station, op = _station(conn, who, body.operation, made)
@@ -4601,11 +4700,13 @@ def create_qso(
             station = replace(station, serial=reservation.number)
             held = (op.id, reservation)
         record = stamp(record, found, station)
+        received = _received(found)
     elif body.serial is not None:
         raise HTTPException(
             status.HTTP_422_UNPROCESSABLE_CONTENT,
             "a serial number goes only with a QSO logged in an operation",
         )
+    record = _with_place(conn, record, received)
     # The QSO and its serial number are kept together or not at all (Principle XIV).
     with conn.transaction():
         if body.id is None:
@@ -5184,10 +5285,16 @@ def edit_qso(qso_id: uuid.UUID, body: QsoEdit, who: Signed, conn: Conn, sync: Sy
     A QSO in an operation can't be moved onto a band or mode the operation
     does not take. One already on such a band or mode, logged before the
     operation's bands and modes were narrowed, can still be edited otherwise.
+
+    With a new call or state, the country and zones LabLog had worked out from
+    the call are worked out again; one the operator changes is theirs.
     """
     _require(conn, who, Permission.LOG)
     record = _record(body.fields)
     _edit_within_limits(conn, qso_id, record)
+    record, again = settle_edit(LogStore(conn).current(qso_id).record, record)
+    if again:
+        record = _with_place(conn, record, set(PLACE_FIELDS) - again)
     version = LogStore(conn).edit_qso(
         qso_id,
         record,
@@ -5286,6 +5393,30 @@ def lookup(
     """
     _require(conn, who, Permission.VIEW)
     return _lookup_out(books.lookup(who, query.call.upper(), refresh=query.refresh))
+
+
+@api.get("/place")
+def place(who: Signed, conn: Conn, query: Annotated[CallPlaceQuery, Query()]) -> CallPlaceOut:
+    """The country, CQ zone and ITU zone a call is in, worked out from the call.
+
+    It works with no internet. It is an inference: a client shows it as one,
+    and never as something the station sent (Principle XX).
+    """
+    _require(conn, who, Permission.VIEW)
+    call = query.call.upper()
+    found = _where(conn, call, query.state)
+    table = country_file()
+    return CallPlaceOut(
+        call=call,
+        dxcc=None if found is None else found.dxcc,
+        country=None if found is None else found.country,
+        continent=None if found is None else found.continent,
+        cq_zone=None if found is None else found.cq_zone,
+        itu_zone=None if found is None else found.itu_zone,
+        basis=None if found is None else found.basis,
+        source=table.source,
+        released=date.fromisoformat(table.released),
+    )
 
 
 def _bio_out(result: BioResult) -> BioOut:

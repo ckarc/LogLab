@@ -2179,6 +2179,10 @@
     return found ? found.value : "";
   }
 
+  // Whether LabLog worked a field out from the call, rather than being told it.
+  const WORKED_OUT = "Worked out from the call by LabLog, not logged by the operator";
+  const workedOut = (qso, name) => field(qso, "APP_LOGLAB_FROM_CALL").toUpperCase().split(/\s+/).includes(name);
+
   function utcDate(text) {
     return text ? text.slice(0, 10) : "";
   }
@@ -2233,11 +2237,18 @@
     return FIELD_NAME.test(typed) ? upper : null;
   }
 
+  // A worked-out value is set apart from a logged one (Principle XX).
+  function fieldShown(qso, name) {
+    const value = field(qso, name);
+    if (!value || !workedOut(qso, name)) return value;
+    return Object.assign(document.createElement("span"), { className: "worked-out", title: WORKED_OUT, textContent: value });
+  }
+
   function logColumn(key) {
     if (LOG_COLUMNS[key]) return LOG_COLUMNS[key];
     const name = key.slice("field:".length).toUpperCase();
     const shown = FIELD_SHOWN[name];
-    return { label: shown ? shown.label : fieldLabel(name), sort: `field:${name}`, render: shown ? shown.render : (q) => field(q, name) };
+    return { label: shown ? shown.label : fieldLabel(name), sort: `field:${name}`, render: shown ? shown.render : (q) => fieldShown(q, name) };
   }
 
   let logTable = null;
@@ -2536,7 +2547,7 @@
   // stays on screen when cleared. A field left empty is not saved.
   const WIDE_FIELDS = new Set(["COMMENT", "NOTES", "ADDRESS", "QSLMSG", "NAME", "QTH"]);
   const CALL_FIELDS = new Set(["CALL", "STATION_CALLSIGN", "OPERATOR", "OWNER_CALLSIGN", "CONTACTED_OP", "EQ_CALL"]);
-  function fieldBox(f, { pinned = false } = {}) {
+  function fieldBox(f, { pinned = false, derived = false } = {}) {
     const box = document.createElement("div");
     box.className = "field";
     box.dataset.type = f.type || "";
@@ -2552,6 +2563,12 @@
     adif.textContent = f.name.toUpperCase();
     const value = document.createElement("input");
     value.value = f.value;
+    if (derived) {
+      adif.textContent += " · from call";
+      value.className = "worked-out";
+      value.title = WORKED_OUT;
+      value.addEventListener("input", () => value.classList.toggle("worked-out", value.value === f.value));
+    }
     value.setAttribute("aria-label", fieldLabel(f.name));
     const remove = document.createElement("button");
     remove.type = "button";
@@ -2587,7 +2604,7 @@
     const pinned = detailFields();
     const boxes = pinned.map((name) => {
       const f = have.get(name) || { name, value: "", type: null };
-      return fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }, { pinned: true });
+      return fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }, { pinned: true, derived: workedOut(qso, name) });
     });
     const shown = new Set(pinned);
     const lacking = asked.filter((name) => !shown.has(name) && !have.has(name));
@@ -2606,7 +2623,7 @@
       boxes.push(heading);
       for (const f of more) {
         const name = f.name.toUpperCase();
-        boxes.push(fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }));
+        boxes.push(fieldBox({ ...f, value: typed.has(name) ? typed.get(name) : f.value }, { derived: workedOut(qso, name) }));
       }
     }
     $("#edit-fields").replaceChildren(...boxes);

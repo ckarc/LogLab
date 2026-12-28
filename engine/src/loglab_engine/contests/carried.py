@@ -16,6 +16,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Final, Literal
 
 from loglab_engine.contests.stamp import OPERATION_FIELD
+from loglab_engine.reference.from_call import FROM_CALL_FIELD
 
 if TYPE_CHECKING:
     import uuid
@@ -46,6 +47,9 @@ class Carried:
 
 
 def _value(fields: Mapping[str, str], name: str) -> str:
+    # A zone LabLog worked out from the call was never sent (Principle XX).
+    if name in fields.get(FROM_CALL_FIELD, "").upper().split():
+        return ""
     return fields.get(name, "").strip().upper()
 
 

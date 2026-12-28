@@ -182,7 +182,7 @@ def test_enter_edit_delete_restore_and_read_history(
         ("delete", "W0XYZ", "fd-2", "dupe"),
         ("restore", "K9KSU", "shack", None),
     ]
-    assert history[0]["fields"][-1] == {"name": "RST_RCVD", "value": "57", "type": None}
+    assert {"name": "RST_RCVD", "value": "57", "type": None} in history[0]["fields"]
     assert all(v["changed_at"].endswith("Z") for v in history)
 
 

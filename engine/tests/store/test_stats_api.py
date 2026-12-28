@@ -231,7 +231,10 @@ def test_personal_stats_are_each_operators_own(
     assert [c["name"] for c in mine["countries"]] == ["Canada", "United States of America"]
     assert mine["by_band_mode"] == [{"band": "20m", "mode": "SSB", "qsos": 2}]
     theirs = client.get("/api/v1/stats/personal", headers=w0xyz).json()
-    assert (theirs["total"], theirs["states"], theirs["no_country"]) == (1, ["MA"], 1)
+    assert (theirs["total"], theirs["states"], theirs["no_country"]) == (1, ["MA"], 0)
+    [usa] = theirs["countries"]  # K1ABC gave none: worked out from the call, and it says so
+    assert (usa["dxcc"], usa["qsos"], usa["worked_out"]) == (291, 1, 1)
+    assert [c["worked_out"] for c in mine["countries"]] == [0, 0]
 
 
 def test_personal_stats_need_a_sign_in(client: TestClient) -> None:
