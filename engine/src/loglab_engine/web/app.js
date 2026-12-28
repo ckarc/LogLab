@@ -489,9 +489,10 @@
     const distance_unit = saved && saved.distance_unit === "km" ? "km" : "mi";
     const log_mine = !(saved && saved.log_mine === false);
     const stats_mine = Boolean(saved && saved.stats_mine === true);
+    const quickstart = !(saved && saved.quickstart === false);
     const rows = saved && Number(saved.log_rows);
     const log_rows = Number.isInteger(rows) && rows >= 1 && rows <= MAX_LOG_ROWS ? rows : LOG_ROWS;
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows };
+    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows, quickstart };
   }
 
   function applyTheme(theme) {
@@ -814,7 +815,7 @@
     return true;
   }
 
-  async function loadLayout() {
+  async function loadLayout(signedIn) {
     try {
       const saved = await api("GET", "/layout");
       layout = normalize(saved.layout || DEFAULT_LAYOUT);
@@ -824,7 +825,7 @@
     applyTheme(layout.theme);
     applyLayout();
     for (const table of Object.values(TABLES)) table.refresh();
-    document.dispatchEvent(new CustomEvent("loglab:layout-loaded"));
+    document.dispatchEvent(new CustomEvent("loglab:layout-loaded", { detail: { signedIn } }));
   }
 
   // Locked is the normal state. Unlocked, every box shows a handle to move it.
@@ -1902,7 +1903,8 @@
     $("#sign-in-form [name=callsign]").focus();
   }
 
-  function showApp() {
+  // ``signedIn`` is true just after signing in, not when the page is reloaded.
+  function showApp(signedIn = false) {
     $("#sign-in").hidden = true;
     $("#app").hidden = false;
     $("#who").hidden = false;
@@ -1918,7 +1920,7 @@
     if (!mayLog) setError("#entry", "You can view the log but not change it (no log permission).");
     resetEntry();
     renderJournal();
-    loadLayout(); // then shows the log, sorted the operator's way
+    loadLayout(signedIn); // then shows the log, sorted the operator's way
     flushJournal();
   }
 
@@ -1936,7 +1938,7 @@
       remember(await api("POST", "/sessions", body));
       try { localStorage.setItem("loglab.station", body.station); } catch { /* private mode */ }
       form.secret.value = "";
-      showApp();
+      showApp(true);
     } catch (e) {
       error.textContent = e.message;
       form.secret.select();
@@ -2006,6 +2008,34 @@
     const mirror = input.nextElementSibling;
     mirror.replaceChildren(callsign(input.value.toUpperCase()));
     mirror.scrollLeft = input.scrollLeft;
+  }
+
+  // Any other box a callsign is typed in, made to look and act like the Call
+  // box: capitals as you type, zeros slashed. What it shows is redrawn when
+  // code fills it in too, so it can never show a call it no longer holds.
+  function callBox(input) {
+    const field = document.createElement("span");
+    field.className = "zero-field";
+    const mirror = document.createElement("span");
+    mirror.className = "zero-mirror";
+    mirror.setAttribute("aria-hidden", "true");
+    input.replaceWith(field);
+    field.append(input, mirror);
+    const draw = () => {
+      mirror.replaceChildren(callsign(input.value));
+      mirror.scrollLeft = input.scrollLeft;
+    };
+    const own = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value");
+    Object.defineProperty(input, "value", {
+      configurable: true,
+      get() { return own.get.call(this); },
+      set(value) { own.set.call(this, value); draw(); },
+    });
+    entryCapitals(input);
+    for (const type of ["input", "change", "scroll", "keyup", "select", "blur"]) input.addEventListener(type, draw);
+    input.form?.addEventListener("reset", () => setTimeout(draw)); // once the box is emptied
+    draw();
+    return field;
   }
 
   // Every typed box on New QSO shows capitals as you type, whatever the
@@ -2505,6 +2535,7 @@
   // the Fields chooser, never QSO by QSO. A field the operator always shows
   // stays on screen when cleared. A field left empty is not saved.
   const WIDE_FIELDS = new Set(["COMMENT", "NOTES", "ADDRESS", "QSLMSG", "NAME", "QTH"]);
+  const CALL_FIELDS = new Set(["CALL", "STATION_CALLSIGN", "OPERATOR", "OWNER_CALLSIGN", "CONTACTED_OP", "EQ_CALL"]);
   function fieldBox(f, { pinned = false } = {}) {
     const box = document.createElement("div");
     box.className = "field";
@@ -2539,6 +2570,7 @@
     });
     head.append(label, adif, remove);
     box.append(head, value);
+    if (CALL_FIELDS.has(f.name.toUpperCase())) callBox(value);
     return box;
   }
 
@@ -2898,7 +2930,7 @@
       // Panels go back to their places with the boxes.
       // An overlay's own layout is its starting point (overlay.js).
       const base = normalize(overlayDefault || DEFAULT_LAYOUT);
-      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows };
+      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows, quickstart: layout.quickstart };
       applyLayout();
       saveLayout();
     });
@@ -2946,6 +2978,7 @@
       await flushJournal();
       loadLog();
     });
+    for (const input of document.querySelectorAll("[data-call]")) callBox(input);
     $("#send-now").addEventListener("click", flushJournal);
     window.addEventListener("online", flushJournal);
     setInterval(flushJournal, RETRY_MS);

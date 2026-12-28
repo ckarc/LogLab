@@ -233,17 +233,20 @@ input[type="checkbox"] { width: auto; accent-color: var(--accent); }
    entryCapitals); the hints stay as written. */
 #entry input[type="text"], #entry input:not([type]) { text-transform: uppercase; }
 #entry input::placeholder { text-transform: none; }
-input[name="CALL"], input[name="callsign"] {
-  text-transform: uppercase;
+input[name="CALL"] { text-transform: uppercase; }
+input[name="CALL"], .zero-field input {
   font-weight: 700;
   font-size: 17px;
   letter-spacing: 0.04em;
 }
 
-/* The Call box: its own text is invisible (the caret and selection still
+/* The Call box, and every other box a callsign is typed in: its own text is invisible (the caret and selection still
    show) and a copy with slashed zeros is drawn in the same place. */
 .zero-field { position: relative; display: block; }
 .zero-field input { color: transparent; caret-color: var(--text); }
+.zero-field input::placeholder { color: var(--muted); font-size: 15px; font-weight: 400; letter-spacing: 0; text-transform: none; }
+/* A call the browser filled in is drawn by the browser, in its own colors. */
+.zero-field input:autofill + .zero-mirror { visibility: hidden; }
 .zero-mirror {
   position: absolute;
   inset: 0;
@@ -330,7 +333,9 @@ button:disabled { opacity: 0.45; cursor: default; filter: none; transform: none;
 .log-find[aria-expanded="false"] { color: var(--muted); }
 .log-find:hover { color: var(--accent); }
 .filters { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; margin-bottom: 12px; }
-.filters input[type="search"] { width: 220px; text-transform: uppercase; border-radius: 999px; padding-left: 16px; }
+.filters .zero-field { width: 220px; }
+.filters input[type="search"] { border-radius: 999px; padding-left: 16px; }
+.filters .zero-mirror { padding-left: 17px; }
 
 .table-wrap { overflow-x: auto; border-radius: 12px; }
 /* A table that scrolls inside its box (app.js sets the height to so many
@@ -716,7 +721,7 @@ body.arranging .module.placing { outline: 2px dashed var(--accent); background: 
   .grid .wide { grid-column: span 2; }
   .who { display: none; }
   .menu-open { margin-left: auto; }
-  .filters input[type="search"] { width: 100%; }
+  .filters .zero-field { width: 100%; }
   .table-tools, .log-tools { position: static; }
   .chooser { left: 0; right: 0; width: auto; }
   .filters, .log-head { position: relative; }

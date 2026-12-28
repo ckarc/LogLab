@@ -1277,6 +1277,8 @@ class Layout(_Strict):
     by themselves when the pointer rests in them (the others open from
     their bar). ``distance_unit`` is how the
     station profile gives the distance to a station, in miles or kilometres.
+    ``quickstart`` is whether Quickstart opens when the operator signs in while
+    logging everyday.
     """
 
     version: Literal[1] = 1
@@ -1304,6 +1306,7 @@ class Layout(_Strict):
     stats_mine: bool = False
     log_rows: Annotated[int, Field(ge=1, le=MAX_LOG_ROWS)] = 10
     distance_unit: Literal["mi", "km"] = "mi"
+    quickstart: bool = True
 
     @model_validator(mode="after")
     def _each_module_once(self) -> Self:
