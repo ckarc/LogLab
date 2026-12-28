@@ -1,0 +1,61 @@
+/* SPDX-FileCopyrightText: 2026 LabLog contributors */
+/* SPDX-License-Identifier: AGPL-3.0-only */
+
+/* Quickstart: the choices, the steps of starting an operation, and what to do next. */
+
+.quickstart, .op-dialog.qs-wizard { width: min(560px, calc(100vw - 32px)); }
+.quickstart h2:focus { outline: none; }
+.quickstart h3 { margin: 18px 0 8px; font-size: 14px; }
+.qs-list { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+.qs-choice {
+  display: grid;
+  gap: 2px;
+  width: 100%;
+  padding: 12px 14px;
+  text-align: left;
+  white-space: normal;
+  color: inherit;
+  background: var(--field);
+  border: 1px solid var(--glass-line);
+  border-radius: 12px;
+  box-shadow: none;
+}
+.qs-choice:hover, .qs-choice:focus-visible { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.qs-choice.on { border-color: var(--accent); }
+.qs-choice strong { font-size: 15px; }
+.qs-choice > span { font-size: 13px; font-weight: 400; color: var(--muted); }
+.qs-choice .qs-when { font-weight: 600; }
+.qs-choice.on .qs-when { color: var(--accent); }
+.qs-none { margin: 0 0 8px; font-size: 14px; }
+.qs-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--glass-line); }
+.qs-foot label { margin: 0; font-size: 13px; }
+.qs-foot #qs-close { margin-left: auto; }
+.qs-facts { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 14px; margin: 0 0 14px; font-size: 14px; }
+.qs-facts dt { color: var(--muted); }
+.qs-facts dd { margin: 0; font-weight: 600; overflow-wrap: anywhere; }
+.qs-how { margin: 0 0 14px; padding-left: 20px; font-size: 14px; line-height: 1.5; }
+.qs-how li { margin-bottom: 4px; }
+.qs-warn { color: var(--danger); font-weight: 600; font-size: 14px; }
+
+/* Starting one: the set-up form, one part at a time. */
+.op-dialog .qs-off { display: none !important; }
+.qs-step { margin: 0 0 12px; font-size: 13px; font-weight: 600; color: var(--accent); }
+.qs-events { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 8px; margin-bottom: 12px; }
+.qs-events label {
+  display: flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 8px;
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 14px;
+  font-weight: 600;
+  color: inherit;
+  cursor: pointer;
+  background: var(--field);
+  border: 1px solid var(--glass-line);
+  border-radius: 12px;
+}
+.qs-events label:has(:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, transparent); }
+.qs-events label:has(:focus-visible) { box-shadow: 0 0 0 3px var(--ring); }
+.qs-events input { width: auto; flex: none; margin: 0; }

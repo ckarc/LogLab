@@ -38,6 +38,7 @@
 
   // -- Loading -------------------------------------------------------------
 
+  // Resolves to whether they could be loaded.
   async function load() {
     try {
       [overlays, operations, everyOperation] = await Promise.all([
@@ -47,7 +48,7 @@
       ]);
     } catch (e) {
       $("#op-error").textContent = `Operations could not be loaded: ${e.message}`;
-      return;
+      return false;
     }
     $("#op-error").textContent = "";
     const chosen = LabLog.layout().operation;
@@ -59,6 +60,7 @@
     }
     overlay = (operation && byId(overlays, operation.overlay)) || everyday();
     show();
+    return true;
   }
 
   // -- The page in this overlay ---------------------------------------------
@@ -502,9 +504,11 @@
   const dialog = $("#op-dialog");
   const setup = $("#op-form");
   let editing = null;
+  let onSaved = null; // told the new operation once it is saved (quickstart.js)
 
-  function openSetup(op) {
+  function openSetup(op, saved = null) {
     editing = op;
+    onSaved = saved;
     $("#op-title").textContent = op ? `Change ${op.name}${op.ended ? " (ended)" : ""}` : "Set up an operation";
     setup.querySelector(".error").textContent = "";
     const select = setup.overlay;
@@ -726,6 +730,7 @@
       if (!current) renderMenu(); // an ended one: whatever you log as stays
       else if (saved.ended) useOperation(null, false);
       else useOperation(byId(operations, saved.id), LabLog.layout().operation?.gota);
+      onSaved?.(saved);
     } catch (e) {
       error.textContent = e.message;
     }
@@ -825,6 +830,38 @@
     return `${day}T${time.slice(0, 2)}:${time.slice(2)}:00Z`;
   }
 
+  // What is wrong with the hours or the ticked bands and modes, or "" when
+  // nothing is. Quickstart asks before it goes on to its next step.
+  function setupProblem() {
+    try {
+      const starts = moment("starts", "start");
+      const ends = moment("ends", "end");
+      if (starts && ends && Date.parse(ends) <= Date.parse(starts)) return "The end must come after the start.";
+      if (ends && Date.parse(ends) < Date.now()) return "That end has already passed. Give a later one.";
+      const chosen = byId(overlays, setup.overlay.value);
+      pickedLimits("bands", chosen);
+      pickedLimits("modes", chosen);
+    } catch (e) {
+      return e.message;
+    }
+    return "";
+  }
+
+  // Quickstart (quickstart.js) walks an operator through these same lists and
+  // this same set-up form, so there is one way to join or start an operation.
+  window.LabLogOperations = Object.freeze({
+    load,
+    open: () => [...operations],
+    overlays: () => [...overlays],
+    current: () => operation,
+    use: (op, gota) => useOperation(op, gota),
+    setUp: (saved) => openSetup(null, saved),
+    setupProblem,
+    isAdmin,
+    hours: shortHours,
+    callText,
+  });
+
   // -- The dupe check --------------------------------------------------------
 
   function clearNote() {
@@ -886,7 +923,10 @@
 
   // -- Wiring ----------------------------------------------------------------
 
-  document.addEventListener("loglab:layout-loaded", load);
+  document.addEventListener("loglab:layout-loaded", async (event) => {
+    const loaded = await load();
+    if (loaded && event.detail?.signedIn) document.dispatchEvent(new CustomEvent("loglab:signed-in"));
+  });
   document.addEventListener("loglab:overlays-changed", load); // the overlay editor saved one
   document.addEventListener("loglab:log-loaded", showTally);
   document.addEventListener("loglab:entry-reset", () => {

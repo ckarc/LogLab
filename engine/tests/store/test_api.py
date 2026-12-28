@@ -297,6 +297,7 @@ LAYOUT = {
     "log_mine": False,
     "stats_mine": True,
     "log_rows": 25,
+    "quickstart": False,
 }
 
 
@@ -329,6 +330,7 @@ def test_a_layout_belongs_to_the_operator_wherever_they_sign_in(
             "distance_unit": "mi",
         }
         | {"log_mine": True, "stats_mine": False, "log_rows": 10}
+        | {"quickstart": True}
     }
 
 
@@ -362,6 +364,7 @@ def test_a_layout_belongs_to_the_operator_wherever_they_sign_in(
         ({"version": 1, "modules": [{"id": "log"}], "expanded": ["map"]}, "expanded"),
         ({"version": 1, "modules": [{"id": "log"}], "auto_expand": ["map"]}, "auto_expand"),
         ({"version": 1, "modules": [{"id": "log"}], "distance_unit": "nm"}, "distance_unit"),
+        ({"version": 1, "modules": [{"id": "log"}], "quickstart": "no"}, "quickstart"),
         ({"version": 1, "modules": [{"id": "log"}], "log_rows": 0}, "log_rows"),
         ({"version": 1, "modules": [{"id": "log"}], "log_rows": 101}, "log_rows"),
         ({"version": 1, "modules": [{"id": "log"}], "log_rows": 2.5}, "log_rows"),

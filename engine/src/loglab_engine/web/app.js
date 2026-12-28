@@ -456,9 +456,10 @@
     const distance_unit = saved && saved.distance_unit === "km" ? "km" : "mi";
     const log_mine = !(saved && saved.log_mine === false);
     const stats_mine = Boolean(saved && saved.stats_mine === true);
+    const quickstart = !(saved && saved.quickstart === false);
     const rows = saved && Number(saved.log_rows);
     const log_rows = Number.isInteger(rows) && rows >= 1 && rows <= MAX_LOG_ROWS ? rows : LOG_ROWS;
-    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows };
+    return { version: 1, modules, tables, panels, detail, theme, operation, by_overlay, world_qsos, map_tabs, map_look, bio_open, stats_open, expanded, auto_expand, distance_unit, log_mine, stats_mine, log_rows, quickstart };
   }
 
   function applyTheme(theme) {
@@ -778,7 +779,7 @@
     return true;
   }
 
-  async function loadLayout() {
+  async function loadLayout(signedIn) {
     try {
       const saved = await api("GET", "/layout");
       layout = normalize(saved.layout || DEFAULT_LAYOUT);
@@ -788,7 +789,7 @@
     applyTheme(layout.theme);
     applyLayout();
     for (const table of Object.values(TABLES)) table.refresh();
-    document.dispatchEvent(new CustomEvent("loglab:layout-loaded"));
+    document.dispatchEvent(new CustomEvent("loglab:layout-loaded", { detail: { signedIn } }));
   }
 
   // Locked is the normal state. Unlocked, every box shows a handle to move it.
@@ -1866,7 +1867,8 @@
     $("#sign-in-form [name=callsign]").focus();
   }
 
-  function showApp() {
+  // ``signedIn`` is true just after signing in, not when the page is reloaded.
+  function showApp(signedIn = false) {
     $("#sign-in").hidden = true;
     $("#app").hidden = false;
     $("#who").hidden = false;
@@ -1882,7 +1884,7 @@
     if (!mayLog) setError("#entry", "You can view the log but not change it (no log permission).");
     resetEntry();
     renderJournal();
-    loadLayout(); // then shows the log, sorted the operator's way
+    loadLayout(signedIn); // then shows the log, sorted the operator's way
     flushJournal();
   }
 
@@ -1900,7 +1902,7 @@
       remember(await api("POST", "/sessions", body));
       try { localStorage.setItem("loglab.station", body.station); } catch { /* private mode */ }
       form.secret.value = "";
-      showApp();
+      showApp(true);
     } catch (e) {
       error.textContent = e.message;
       form.secret.select();
@@ -2801,7 +2803,7 @@
       // Panels go back to their places with the boxes.
       // An overlay's own layout is its starting point (overlay.js).
       const base = normalize(overlayDefault || DEFAULT_LAYOUT);
-      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows };
+      layout = { ...base, tables: layout.tables, detail: layout.detail, theme: layout.theme, operation: layout.operation, by_overlay: layout.by_overlay, world_qsos: layout.world_qsos, bio_open: layout.bio_open, stats_open: layout.stats_open, expanded: layout.expanded, auto_expand: layout.auto_expand, distance_unit: layout.distance_unit, log_mine: layout.log_mine, stats_mine: layout.stats_mine, log_rows: layout.log_rows, quickstart: layout.quickstart };
       applyLayout();
       saveLayout();
     });

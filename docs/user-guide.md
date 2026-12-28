@@ -253,6 +253,26 @@ LabLog:
 
 With no operation picked, you log everyday QSOs as your own call.
 
+### Quick start
+
+**Quick start** opens after you sign in when you are not already in an
+operation. It asks where you want to log:
+
+- **Join an operation**: every operation that is set up is listed, with the
+  ones on now first. Click one and you are in it. If it has a GOTA station,
+  Quick start asks which station you are sitting at.
+- **Start an operation** (administrators): five short steps, one question at
+  a time: the event, its hours, its name and station call, what you send and
+  the bands and modes, then a last look before it starts. Everyone else can
+  start one under their own call, for a park, a contest or practice.
+- **Everyday logging**: no operation, just your own call.
+
+It ends by showing the call you are logging as, what you send, and how to log
+a QSO. Untick **Show this when I sign in** to stop it opening by itself; it
+stays at **Menu > Operation > Quick start**.
+
+![Quick start](images/guide/quickstart.webp)
+
 ### Serial numbers
 
 In a contest that numbers its QSOs, New QSO shows **Send** and the number to
@@ -272,6 +292,8 @@ shown, and the next number appears.
   as the other station's serial number.
 
 ### Setting up a practice operation
+
+Quick start walks you through this. To do it all on one form instead:
 
 1. **Menu > Operation > Set up an operation**.
 2. Pick the **Overlay**, give it a **Name**, and use your own callsign as the

@@ -11,6 +11,7 @@
   <link rel="stylesheet" href="/static/maps.css">
   <link rel="stylesheet" href="/static/lotw.css">
   <link rel="stylesheet" href="/static/overlay.css">
+  <link rel="stylesheet" href="/static/quickstart.css">
   <link rel="stylesheet" href="/static/overlay-editor.css">
   <link rel="stylesheet" href="/static/profile.css">
   <link rel="stylesheet" href="/static/stats.css">
@@ -31,6 +32,7 @@
   <script src="/static/lotw.js" defer></script>
   <script src="/static/picklist.js" defer></script>
   <script src="/static/overlay.js" defer></script>
+  <script src="/static/quickstart.js" defer></script>
   <script src="/static/serial.js" defer></script>
   <script src="/static/navigator.js" defer></script>
   <script src="/static/reports.js" defer></script>
@@ -342,6 +344,7 @@
         <label class="op-choice">Log as <select id="op-choice"></select></label>
         <label class="inline" id="op-gota-row" hidden><input type="checkbox" id="op-gota"> This is the GOTA station <span id="op-gota-call" class="hint"></span></label>
         <div class="menu-items">
+          <button type="button" id="quickstart-open" class="link">Quick start: join or start an operation</button>
           <button type="button" id="op-new" class="link">Set up an operation</button>
           <button type="button" id="op-edit" class="link" hidden>Change or end this operation</button>
           <button type="button" id="import-open" class="link">Import an ADIF file</button>
@@ -409,9 +412,11 @@
 
   <dialog id="op-dialog" class="card qrz-dialog op-dialog" aria-labelledby="op-title">
     <h2 id="op-title">Set up an operation</h2>
-    <p class="hint">An operation is one use of an overlay, like Field Day under the club call. Every operator signs in as themselves and picks it from the Menu; each QSO is logged as the station call, with the operator noted on it.</p>
+    <p id="qs-step" class="qs-step" aria-live="polite" hidden></p>
+    <p id="op-intro" class="hint">An operation is one use of an overlay, like Field Day under the club call. Every operator signs in as themselves and picks it from the Menu; each QSO is logged as the station call, with the operator noted on it.</p>
     <form id="op-form" autocomplete="off">
-      <label>Overlay <select name="overlay"></select></label>
+      <div id="qs-events" class="qs-events" role="radiogroup" aria-labelledby="op-title" hidden></div>
+      <label id="op-overlay-field">Overlay <select name="overlay"></select></label>
       <p id="op-summary" class="hint"></p>
       <label>Name <input name="name" required maxlength="60" placeholder="e.g. Field Day 2027"></label>
       <label>Station call <input name="station_call" required maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="the club call, or your own"></label>
@@ -427,14 +432,29 @@
       <label id="op-gota-field">GOTA call <input name="gota_call" maxlength="20" autocapitalize="characters" spellcheck="false" placeholder="optional; must differ from the station call"></label>
       <div id="op-sent"></div>
       <div id="op-limits"></div>
+      <dl id="qs-review" class="qs-facts" hidden></dl>
       <div class="actions">
-        <button type="submit">Save</button>
+        <button type="button" id="qs-back" class="secondary" hidden>Back</button>
+        <button type="submit" id="op-save">Save</button>
         <button type="button" id="op-end" class="danger" hidden>End this operation</button>
         <button type="button" id="op-archive" class="danger" hidden>Archive</button>
         <button type="button" id="op-cancel" class="secondary">Cancel</button>
       </div>
       <p class="error" role="alert"></p>
     </form>
+  </dialog>
+
+  <!-- Quickstart: join an operation, or start one. Starting one steps through
+       the set-up form above, a part at a time (quickstart.js). -->
+  <dialog id="quickstart" class="card qrz-dialog quickstart" aria-labelledby="qs-title">
+    <h2 id="qs-title" tabindex="-1"></h2>
+    <p id="qs-lead" class="hint"></p>
+    <div id="qs-body"></div>
+    <p id="qs-error" class="error" role="alert"></p>
+    <div class="qs-foot">
+      <label class="inline"><input type="checkbox" id="qs-again"> Show this when I sign in</label>
+      <button type="button" id="qs-close" class="secondary small">Close</button>
+    </div>
   </dialog>
 
   <dialog id="import-dialog" class="card qrz-dialog import-dialog" aria-labelledby="import-title">
