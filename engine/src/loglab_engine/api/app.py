@@ -1510,9 +1510,14 @@ class QsoOut(BaseModel):
 
 
 class CopiedQsoOut(QsoOut):
-    """A QSO in a client's copy of the log; ``entry`` orders QSOs as they were entered."""
+    """A QSO in a client's copy of the log; ``entry`` orders QSOs as they were entered.
+
+    ``settled``: it is in a QRZ.com logbook or in LoTW as it now stands, or is
+    a practice QSO, which never goes there.
+    """
 
     entry: int
+    settled: bool
 
 
 class LogCopyOut(BaseModel):
@@ -2326,27 +2331,29 @@ def get_log_copy(
 ) -> LogCopyOut:
     """The part of the log a client keeps, to show and check dupes from with no Engine.
 
-    With ``operation``, every QSO in it, by every operator; with
-    ``changed_since`` too, only those changed after it, deleted ones included.
-    With no operation, the latest QSOs in the whole log. The Engine's log
+    With ``operation``, every QSO in it, by every operator. With none, the
+    latest 100 in the whole log, and every older one that is not in a QRZ.com
+    logbook or LoTW yet. With ``changed_since``, only those changed after it,
+    deleted ones included; with no operation, the client then leaves out the
+    ``settled`` ones that are no longer among the latest 100. The Engine's log
     stays the authority (Principle II): the copy only stands in for it.
     """
     _require(conn, who, Permission.VIEW)
     mark = watch.mark()  # before the log is read
     store = LogStore(conn)
     if operation is None:
-        copy = store.copy_newest(COPY_NEWEST)
+        copy = store.copy_everyday(COPY_NEWEST, changed_since)
     else:
         copy = store.copy_operation(operation, changed_since)
     return LogCopyOut(
         operation=operation,
-        full=operation is None or changed_since is None,
+        full=changed_since is None,
         as_of=copy.as_of,
         count=copy.count,
         mark=mark,
         qsos=[
-            CopiedQsoOut(entry=entry, **_qso_out(version).model_dump())
-            for entry, version in copy.qsos
+            CopiedQsoOut(entry=q.entry, settled=q.settled, **_qso_out(q.version).model_dump())
+            for q in copy.qsos
         ],
     )
 

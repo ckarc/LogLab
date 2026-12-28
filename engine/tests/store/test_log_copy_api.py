@@ -27,6 +27,9 @@ from loglab_engine.store import IdentityStore, Permission
 from .conftest import ADMIN_SECRET, VISITOR_SECRET, conninfo
 
 if TYPE_CHECKING:
+    import psycopg
+    from psycopg.rows import TupleRow
+
     from loglab_engine.store import Actor
 
 Json = dict[str, Any]
@@ -87,6 +90,11 @@ def _fields(call: str, band: str = "20m", mode: str = "CW", **more: str) -> list
         **more,
     }
     return [{"name": name, "value": value} for name, value in values.items()]
+
+
+def _everyday(number: int, **more: str) -> list[Json]:
+    """A QSO with a call of its own."""
+    return _fields(f"W{number % 10}A{chr(65 + number // 10)}", **more)
 
 
 def _log(
@@ -157,11 +165,53 @@ def test_only_what_changed_is_sent_again(client: TestClient, k9ksu: dict[str, st
 def test_with_no_operation_the_copy_is_the_latest_hundred(
     client: TestClient, k9ksu: dict[str, str]
 ) -> None:
-    """What the Log shows when logging everyday."""
-    qsos = [_log(client, k9ksu, _fields(f"W{n % 10}A{chr(65 + n // 10)}")) for n in range(102)]
+    """What the Log shows when logging everyday, once older QSOs are uploaded."""
+    qsos = [_log(client, k9ksu, _everyday(n, LOTW_QSL_SENT="Y")) for n in range(102)]
     copy = _copy(client, k9ksu)
     assert (copy["count"], copy["full"]) == (100, True)
     assert {q["id"] for q in copy["qsos"]} == {q["id"] for q in qsos[2:]}
+
+
+def test_with_no_operation_a_qso_stays_until_it_is_uploaded(
+    client: TestClient, conn: psycopg.Connection[TupleRow], k9ksu: dict[str, str]
+) -> None:
+    """Brian: it keeps anything that is not uploaded to QRZ or LoTW."""
+    op = _operation(client, k9ksu)
+    practice = _operation(client, k9ksu, name="Practice", practice=True)
+    waiting = _log(client, k9ksu, _everyday(0))
+    contest = _log(client, k9ksu, _everyday(1), op)
+    to_qrz, refused, edited = (_log(client, k9ksu, _everyday(n)) for n in (2, 3, 4))
+    _log(client, k9ksu, _everyday(5, LOTW_QSL_SENT="Y"))
+    _log(client, k9ksu, _everyday(6, LOTW_QSL_RCVD="Y"))
+    _log(client, k9ksu, _everyday(7, QRZCOM_QSO_UPLOAD_STATUS="Y"))
+    _log(client, k9ksu, _everyday(8), practice)
+    asked = _log(client, k9ksu, _everyday(9, LOTW_QSL_SENT="R"))
+    recent = {_log(client, k9ksu, _everyday(n, LOTW_QSL_SENT="Y"))["id"] for n in range(10, 110)}
+    before = _copy(client, k9ksu)
+    old = {q["id"] for q in (waiting, contest, to_qrz, refused, edited, asked)}
+    assert {q["id"] for q in before["qsos"]} == recent | old
+    assert before["count"] == 106
+
+    for qso, outcome in ((to_qrz, "sent"), (refused, "refused"), (edited, "sent")):
+        conn.execute(
+            "INSERT INTO workspace.qrz_upload (qso_id, book_call, version, outcome)"
+            " VALUES (%s, 'K9KSU', 1, %s)",
+            (qso["id"], outcome),
+        )
+    # Edited after it was sent: QRZ.com does not have it as it now stands.
+    client.put(
+        f"/api/v1/qsos/{edited['id']}",
+        headers=k9ksu,
+        json={"base_version": 1, "fields": _everyday(4, COMMENT="loud"), "note": None},
+    ).raise_for_status()
+    after = _copy(client, k9ksu)
+    assert {q["id"] for q in after["qsos"]} == recent | (old - {to_qrz["id"]})
+    # A browser that asks only for what changed ends up with the same copy.
+    changed = _copy(client, k9ksu, changed_since=before["as_of"])
+    assert changed["count"] == after["count"] == 105
+    assert {q["id"]: q["settled"] for q in changed["qsos"]}[to_qrz["id"]] is True
+    [kept] = _in_page([{"rows": before["qsos"], "merge": changed["qsos"]}])
+    assert set(kept) == {q["id"] for q in after["qsos"]}
 
 
 def test_the_database_vouches_for_each_exact_version(

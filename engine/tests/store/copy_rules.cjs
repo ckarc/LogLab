@@ -11,7 +11,11 @@ const vm = require("node:vm");
 const window = {};
 const document = { addEventListener() {} };
 vm.runInNewContext(fs.readFileSync(process.argv[2], "utf8"), { window, document });
-const { check, choose } = window.LabLogOffline.rules;
+const { check, choose, stillWanted } = window.LabLogOffline.rules;
 const questions = JSON.parse(fs.readFileSync(0, "utf8"));
-const answers = questions.map((q) => (q.check ? check(q.check) : choose(q.rows, q.choose).map((r) => r.id)));
+const answers = questions.map((q) => {
+  if (q.check) return check(q.check);
+  if (q.merge) return [...stillWanted(new Map([...q.rows, ...q.merge].map((r) => [r.id, r]))).keys()];
+  return choose(q.rows, q.choose).map((r) => r.id);
+});
 process.stdout.write(JSON.stringify(answers));

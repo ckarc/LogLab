@@ -113,6 +113,20 @@ _STATION_CALL: Final = """
          WHERE v1.qso_id = q.id AND v1.version = 1)
     )
 """
+# Whether QSO ``v`` is somewhere besides this machine, or never will be: see
+# CopiedQso. ``u`` is what QRZ.com did with it (workspace.qrz_upload); a QSO
+# edited since it was sent there waits to be sent again. The ADIF fields say
+# what LoTW has, and what another logger had uploaded before an import. Only
+# a QSO with an APP_LOGLAB_ field can be practice; looking for the name first
+# spares a long log most of the work.
+_SETTLED: Final = """
+    (coalesce(u.outcome = 'sent' AND u.version = v.version, false)
+     OR coalesce(upper(btrim(log.field_value(v.fields, 'LOTW_QSL_SENT'))) = 'Y', false)
+     OR coalesce(upper(btrim(log.field_value(v.fields, 'LOTW_QSL_RCVD'))) = 'Y', false)
+     OR coalesce(upper(btrim(log.field_value(v.fields, 'QRZCOM_QSO_UPLOAD_STATUS'))) = 'Y', false)
+     OR CASE WHEN v.fields::text ILIKE '%%APP_LOGLAB%%'
+             THEN workspace.is_practice(v.fields) ELSE false END)
+"""
 _QSL_WAITING: Final = f"""
     NOT q.deleted
     AND coalesce(upper(btrim(log.field_value(v.fields, %(sent)s))), '') NOT IN ('Y', 'N', 'I')
@@ -236,17 +250,30 @@ class HeldVersion:
 
 
 @dataclass(frozen=True, slots=True)
+class CopiedQso:
+    """A QSO for a client's copy, with the order it was entered in.
+
+    ``settled`` means no copy is needed to keep it safe from the loss of this
+    machine: its current version is in a QRZ.com logbook, or it is in Logbook
+    of the World, or it is a practice QSO, which is never uploaded.
+    """
+
+    entry: int
+    settled: bool
+    version: QsoVersion
+
+
+@dataclass(frozen=True, slots=True)
 class LogCopy:
     """What a client needs to keep its copy of part of the log up to date.
 
-    ``qsos`` pairs each QSO with the order it was entered in. ``count`` is how
-    many QSOs the whole copy should now hold, and ``as_of`` the database's
-    clock when it was read, to ask from next time.
+    ``count`` is how many QSOs the whole copy should now hold, and ``as_of``
+    the database's clock when it was read, to ask from next time.
     """
 
     as_of: datetime
     count: int
-    qsos: tuple[tuple[int, QsoVersion], ...]
+    qsos: tuple[CopiedQso, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1123,15 +1150,35 @@ class LogStore:
             {"operation": str(operation_id), "since": since, "overlap": _COPY_OVERLAP},
         )
 
-    def copy_newest(self, limit: int) -> LogCopy:
-        """The ``limit`` most recently entered current QSOs, whatever they were logged in."""
+    def copy_everyday(self, newest: int, since: datetime | None = None) -> LogCopy:
+        """The ``newest`` latest QSOs, and every older one not uploaded anywhere yet.
+
+        Together, whatever they were logged in. With ``since``, every QSO
+        changed or sent to QRZ.com after it (see :meth:`copy_operation`),
+        whether or not it still belongs: the client leaves out the ones that
+        are ``settled`` and no longer among the latest.
+        """
+        latest = """
+            q.entry_seq >= coalesce((SELECT min(n.entry_seq) FROM
+                (SELECT entry_seq FROM log.qso WHERE NOT deleted
+                 ORDER BY entry_seq DESC LIMIT %(newest)s) n), 0)
+        """
         return self._copy(
-            "WHERE NOT q.deleted ORDER BY q.entry_seq DESC LIMIT %(limit)s",
-            """
-            SELECT least(count(*), %(limit)s), transaction_timestamp()
-            FROM log.qso q WHERE NOT q.deleted
+            f"""
+            WHERE CASE WHEN %(since)s::timestamptz IS NULL
+                       THEN NOT q.deleted AND ({latest} OR NOT {_SETTLED})
+                       ELSE greatest(c.changed_at, u.done_at)
+                            >= %(since)s::timestamptz - %(overlap)s::interval END
+            ORDER BY q.entry_seq
             """,
-            {"limit": max(limit, 0)},
+            f"""
+            SELECT count(*), transaction_timestamp()
+            FROM log.qso q
+            JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
+            LEFT JOIN workspace.qrz_upload u ON u.qso_id = q.id
+            WHERE NOT q.deleted AND ({latest} OR NOT {_SETTLED})
+            """,  # noqa: S608 - constant fragments only; values are parameters
+            {"newest": max(newest, 1), "since": since, "overlap": _COPY_OVERLAP},
         )
 
     def _copy(self, which: str, totals: str, values: dict[str, object]) -> LogCopy:
@@ -1141,10 +1188,11 @@ class LogStore:
             total = self._conn.execute(totals, values).fetchone()
             rows = self._conn.execute(
                 f"""
-                SELECT {_VERSION_COLUMNS}, q.entry_seq
+                SELECT {_VERSION_COLUMNS}, q.entry_seq, {_SETTLED}
                 FROM log.qso q
                 JOIN log.qso_version v ON v.qso_id = q.id AND v.version = q.current_version
                 {_VERSION_JOINS}
+                LEFT JOIN workspace.qrz_upload u ON u.qso_id = q.id
                 {which}
                 """,  # noqa: S608 - constant fragments only; values are parameters
                 values,
@@ -1153,7 +1201,7 @@ class LogStore:
         return LogCopy(
             as_of=total[1],
             count=int(total[0]),
-            qsos=tuple((int(row[-1]), _version(row[:-1])) for row in rows),
+            qsos=tuple(CopiedQso(int(row[-2]), bool(row[-1]), _version(row[:-2])) for row in rows),
         )
 
     def not_held(self, copies: Sequence[HeldVersion]) -> frozenset[uuid.UUID]:

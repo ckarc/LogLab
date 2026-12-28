@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 
 // This browser's own copy of the log, for when the Engine is out of reach.
-// It holds the operation logged in, every operator's QSOs in it (or, with no
-// operation, the latest QSOs), and is kept current behind the scenes. While
+// It holds the operation logged in, every operator's QSOs in it, and is kept
+// current behind the scenes. With no operation it holds the latest QSOs, and
+// every older one that is not in a QRZ.com logbook or LoTW yet. While
 // the Engine is out of reach, the Log is shown and dupes are checked from it.
 // The Engine stays the authority (Principle II): the copy is never sent
 // anywhere, is only read when the Engine can't be, and says so when it is.
@@ -18,7 +19,7 @@
 "use strict";
 
 (() => {
-  const NEWEST = 100; // how many QSOs the Log shows at most
+  const NEWEST = 100; // how many QSOs the Log shows at most, and the latest ones kept
   const ASK_AT_ONCE = 500; // how many QSOs the Engine is asked about in one go
   const EVERYDAY = "everyday"; // the copy kept with no operation
 
@@ -204,7 +205,7 @@
     if (path === "/status" || path === "/log-copy/not-held") return 5000;
     if (/^\/overlays\/[^/]+\/check$/.test(path)) return 3000;
     if (method === "POST" && path === "/qsos") return 10000;
-    if (path.startsWith("/log-copy")) return 30000;
+    if (path.startsWith("/log-copy")) return 120000; // a long log, the first time
     if (method === "GET" && (KEPT.test(path) || path.startsWith("/qsos?") || path === "/sessions/current")) return 15000;
     return 0;
   }
@@ -294,6 +295,13 @@
     return qsos.filter((q) => missing.has(q.id) && !isPretend(q));
   }
 
+  // With no operation, a QSO that is safe elsewhere (`settled`) stays only
+  // while it is among the latest.
+  function stillWanted(rows) {
+    const latest = new Set([...rows.values()].sort((a, b) => b.entry - a.entry).slice(0, NEWEST).map((q) => q.id));
+    return new Map([...rows].filter(([id, q]) => !q.settled || latest.has(id)));
+  }
+
   async function update() {
     const key = keyNow();
     const was = await load(key);
@@ -305,13 +313,14 @@
     };
     let answer;
     let rows;
-    for (const since of was.asOf && key !== EVERYDAY ? [was.asOf, null] : [null]) {
+    for (const since of was.asOf ? [was.asOf, null] : [null]) {
       answer = await ask(since);
       rows = new Map(answer.full ? [] : was.rows);
       for (const q of answer.qsos) {
         if (q.deleted) rows.delete(q.id);
         else rows.set(q.id, { ...q, copy: key });
       }
+      if (key === EVERYDAY) rows = stillWanted(rows);
       if (rows.size === answer.count) break; // or something was missed: read it all
     }
     // Whatever this replaces or leaves out goes only once the database is known to have it.
@@ -391,7 +400,7 @@
   });
 
   window.LabLogOffline = Object.freeze({
-    rules: Object.freeze({ check, choose }),
+    rules: Object.freeze({ check, choose, stillWanted }),
     patience,
     skip,
     isGateway,
